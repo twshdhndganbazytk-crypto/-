@@ -1,0 +1,133 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.AccentThemePreset
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "planyar_prefs")
+
+data class UserPreferences(
+    val onboardingCompleted: Boolean = false,
+    val coachTourDismissed: Boolean = false,
+    val coachStepIndex: Int = 0,
+    val userName: String = "کاربر همراه تک1",
+    val userBio: String = "برنامه‌ریزی آرام و پیوسته",
+    val accentThemeKey: String = AccentThemePreset.PURPLE_PINK.key,
+    val notificationsEnabled: Boolean = true,
+    val dailySummaryEnabled: Boolean = false,
+    val dailySummaryHour: Int = 20,
+    val dailySummaryMinute: Int = 0,
+    val usePersianDigits: Boolean = true,
+    val firstLaunchTimestamp: Long = 0L,
+    val reviewReminderScheduled: Boolean = false,
+    val reviewDialogShown: Boolean = false
+)
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val COACH_TOUR_DISMISSED = booleanPreferencesKey("coach_tour_dismissed")
+        val COACH_STEP_INDEX = intPreferencesKey("coach_step_index")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val USER_BIO = stringPreferencesKey("user_bio")
+        val ACCENT_THEME_KEY = stringPreferencesKey("accent_theme_key")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val DAILY_SUMMARY_ENABLED = booleanPreferencesKey("daily_summary_enabled")
+        val DAILY_SUMMARY_HOUR = intPreferencesKey("daily_summary_hour")
+        val DAILY_SUMMARY_MINUTE = intPreferencesKey("daily_summary_minute")
+        val USE_PERSIAN_DIGITS = booleanPreferencesKey("use_persian_digits")
+        val FIRST_LAUNCH_TIMESTAMP = longPreferencesKey("first_launch_timestamp")
+        val REVIEW_REMINDER_SCHEDULED = booleanPreferencesKey("review_reminder_scheduled")
+        val REVIEW_DIALOG_SHOWN = booleanPreferencesKey("review_dialog_shown")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+        UserPreferences(
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            coachTourDismissed = prefs[Keys.COACH_TOUR_DISMISSED] ?: false,
+            coachStepIndex = prefs[Keys.COACH_STEP_INDEX] ?: 0,
+            userName = prefs[Keys.USER_NAME] ?: "کاربر همراه تک1",
+            userBio = prefs[Keys.USER_BIO] ?: "برنامه‌ریزی آرام و پیوسته",
+            accentThemeKey = prefs[Keys.ACCENT_THEME_KEY] ?: AccentThemePreset.PURPLE_PINK.key,
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            dailySummaryEnabled = prefs[Keys.DAILY_SUMMARY_ENABLED] ?: false,
+            dailySummaryHour = prefs[Keys.DAILY_SUMMARY_HOUR] ?: 20,
+            dailySummaryMinute = prefs[Keys.DAILY_SUMMARY_MINUTE] ?: 0,
+            usePersianDigits = prefs[Keys.USE_PERSIAN_DIGITS] ?: true,
+            firstLaunchTimestamp = prefs[Keys.FIRST_LAUNCH_TIMESTAMP] ?: 0L,
+            reviewReminderScheduled = prefs[Keys.REVIEW_REMINDER_SCHEDULED] ?: false,
+            reviewDialogShown = prefs[Keys.REVIEW_DIALOG_SHOWN] ?: false
+        )
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setCoachTourDismissed(dismissed: Boolean) {
+        context.dataStore.edit { it[Keys.COACH_TOUR_DISMISSED] = dismissed }
+    }
+
+    suspend fun setCoachStepIndex(step: Int) {
+        context.dataStore.edit { it[Keys.COACH_STEP_INDEX] = step }
+    }
+
+    suspend fun updateProfile(name: String, bio: String) {
+        context.dataStore.edit {
+            it[Keys.USER_NAME] = name.trim().ifEmpty { "کاربر همراه تک1" }
+            it[Keys.USER_BIO] = bio.trim()
+        }
+    }
+
+    suspend fun setAccentTheme(key: String) {
+        context.dataStore.edit { it[Keys.ACCENT_THEME_KEY] = key }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setDailySummaryReminder(enabled: Boolean, hour: Int, minute: Int) {
+        context.dataStore.edit {
+            it[Keys.DAILY_SUMMARY_ENABLED] = enabled
+            it[Keys.DAILY_SUMMARY_HOUR] = hour
+            it[Keys.DAILY_SUMMARY_MINUTE] = minute
+        }
+    }
+
+    suspend fun setUsePersianDigits(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_PERSIAN_DIGITS] = enabled }
+    }
+
+    suspend fun recordFirstLaunchIfNeeded(): Long {
+        var ts = 0L
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.FIRST_LAUNCH_TIMESTAMP] ?: 0L
+            if (existing == 0L) {
+                ts = System.currentTimeMillis()
+                prefs[Keys.FIRST_LAUNCH_TIMESTAMP] = ts
+            } else {
+                ts = existing
+            }
+        }
+        return ts
+    }
+
+    suspend fun setReviewReminderScheduled(scheduled: Boolean) {
+        context.dataStore.edit { it[Keys.REVIEW_REMINDER_SCHEDULED] = scheduled }
+    }
+
+    suspend fun setReviewDialogShown(shown: Boolean) {
+        context.dataStore.edit { it[Keys.REVIEW_DIALOG_SHOWN] = shown }
+    }
+}

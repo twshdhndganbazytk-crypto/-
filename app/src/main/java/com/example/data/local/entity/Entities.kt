@@ -1,0 +1,160 @@
+package com.example.data.local.entity
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "categories")
+data class CategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorHex: Long,
+    val iconKey: String = "category",
+    val isDefault: Boolean = false
+)
+
+@Entity(
+    tableName = "goals",
+    indices = [Index("categoryId"), Index("status")]
+)
+data class GoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val categoryId: Long? = null,
+    val startEpochDay: Long,
+    val endEpochDay: Long? = null,
+    val status: String = "ACTIVE", // ACTIVE, NOT_STARTED, COMPLETED, ARCHIVED
+    val progress: Int = 0,          // 0..100
+    val priority: Int = 2,          // 1..3
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null
+)
+
+@Entity(
+    tableName = "habits",
+    indices = [Index("categoryId"), Index("status")]
+)
+data class HabitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val categoryId: Long? = null,
+    val frequencyType: String = "DAILY", // DAILY, WEEKLY, CUSTOM
+    val targetDaysPerWeek: Int = 7,
+    val startEpochDay: Long,
+    val status: String = "ACTIVE",       // ACTIVE, NOT_STARTED, ARCHIVED
+    val currentStreak: Int = 0,
+    val bestStreak: Int = 0,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 8,
+    val reminderMinute: Int = 30,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "habit_logs",
+    foreignKeys = [
+        ForeignKey(
+            entity = HabitEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["habitId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("habitId"), Index("epochDay"), Index(value = ["habitId", "epochDay"], unique = true)]
+)
+data class HabitLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val habitId: Long,
+    val epochDay: Long,
+    val completed: Boolean = true,
+    val completedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "activities",
+    indices = [Index("dateEpochDay"), Index("categoryId"), Index("goalId")]
+)
+data class ActivityTaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val categoryId: Long? = null,
+    val goalId: Long? = null,
+    val dateEpochDay: Long,
+    val startTimeMinutes: Int? = null, // 0..1439
+    val durationMinutes: Int = 30,
+    val priority: Int = 2,             // 1=LOW, 2=MEDIUM, 3=HIGH
+    val isCompleted: Boolean = false,
+    val isArchived: Boolean = false,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null
+)
+
+@Entity(tableName = "routines")
+data class RoutineEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val executionHour: Int = 7,
+    val executionMinute: Int = 30,
+    val isActive: Boolean = true,
+    val reminderEnabled: Boolean = false,
+    val lastCompletedEpochDay: Long? = null,
+    val completionCount: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "routine_steps",
+    foreignKeys = [
+        ForeignKey(
+            entity = RoutineEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["routineId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("routineId")]
+)
+data class RoutineStepEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val routineId: Long,
+    val title: String,
+    val durationMinutes: Int = 10,
+    val orderIndex: Int = 0,
+    val completedEpochDay: Long? = null
+)
+
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val targetType: String, // GOAL, HABIT, ACTIVITY, ROUTINE
+    val targetId: Long,
+    val title: String,
+    val message: String,
+    val hour: Int,
+    val minute: Int,
+    val epochDay: Long,
+    val isRepeatingDaily: Boolean = false,
+    val isEnabled: Boolean = true,
+    val workRequestUuid: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "assistant_messages")
+data class AssistantMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val text: String,
+    val isFromUser: Boolean,
+    val actionTag: String? = null,
+    val timestamp: Long = System.currentTimeMillis()
+)

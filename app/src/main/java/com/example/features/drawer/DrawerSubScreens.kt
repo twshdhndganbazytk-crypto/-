@@ -1,0 +1,551 @@
+package com.example.features.drawer
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.components.ConfirmDeleteDialog
+import com.example.components.FormOutlinedInput
+import com.example.components.GradientAddFab
+import com.example.components.PersianTimePickerDialog
+import com.example.components.SubScreenTopBar
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.preferences.UserPreferences
+import com.example.ui.theme.AccentThemePreset
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceElevated
+import com.example.ui.theme.LocalAccentTheme
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.utilities.PersianTextUtils
+
+private val categoryColorChoices = listOf(
+    0xFFD067C9L,
+    0xFF7B74F2L,
+    0xFF49C78AL,
+    0xFF48A9FEL,
+    0xFFE89138L,
+    0xFFE86A92L
+)
+
+@Composable
+fun CategoriesScreen(
+    categories: List<CategoryEntity>,
+    onSaveCategory: (String, Long, CategoryEntity?) -> Unit,
+    onDeleteCategory: (CategoryEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var showFormDialog by remember { mutableStateOf(false) }
+    var categoryToDelete by remember { mutableStateOf<CategoryEntity?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            SubScreenTopBar(title = "دسته بندی ها", onBack = onBack)
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(categories, key = { it.id }) { cat ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DarkSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(cat.colorHex))
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = cat.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = {
+                                editingCategory = cat
+                                showFormDialog = true
+                            }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "ویرایش", tint = TextSecondary)
+                            }
+                            if (!cat.isDefault) {
+                                IconButton(onClick = { categoryToDelete = cat }) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف", tint = DangerRed)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        GradientAddFab(
+            onClick = {
+                editingCategory = null
+                showFormDialog = true
+            },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 20.dp, bottom = 20.dp)
+        )
+    }
+
+    if (showFormDialog) {
+        CategoryFormDialog(
+            editing = editingCategory,
+            onSave = { name, colorHex ->
+                onSaveCategory(name, colorHex, editingCategory)
+                showFormDialog = false
+            },
+            onDismiss = { showFormDialog = false }
+        )
+    }
+
+    categoryToDelete?.let { target ->
+        ConfirmDeleteDialog(
+            title = "حذف دسته‌بندی",
+            message = "آیا از حذف دسته‌بندی «${target.name}» مطمئن هستید؟",
+            onConfirm = {
+                onDeleteCategory(target)
+                categoryToDelete = null
+            },
+            onDismiss = { categoryToDelete = null }
+        )
+    }
+}
+
+@Composable
+private fun CategoryFormDialog(
+    editing: CategoryEntity?,
+    onSave: (String, Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentTheme.current
+    var name by remember { mutableStateOf(editing?.name ?: "") }
+    var selectedColor by remember { mutableLongStateOf(editing?.colorHex ?: categoryColorChoices.first()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DarkSurfaceElevated,
+        title = {
+            Text(
+                text = if (editing == null) "دسته‌بندی جدید" else "ویرایش دسته‌بندی",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FormOutlinedInput(value = name, onValueChange = { name = it }, label = "نام دسته‌بندی")
+                Text("رنگ دسته‌بندی", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    categoryColorChoices.forEach { hex ->
+                        val active = hex == selectedColor
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .then(if (active) Modifier.border(2.5.dp, Color.White, CircleShape) else Modifier)
+                                .clickable { selectedColor = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (active) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name, selectedColor) }) {
+                Text("ذخیره", color = accent.primary, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف", color = TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+fun ThemeCustomizationScreen(
+    selectedKey: String,
+    onSelectPreset: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .navigationBarsPadding()
+    ) {
+        SubScreenTopBar(title = "شخصی‌سازی رنگ و تم", onBack = onBack)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "رنگ اصلی رابط تاریک را انتخاب کنید:",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+
+            AccentThemePreset.entries.forEach { preset ->
+                val isSelected = preset.key == selectedKey
+                Surface(
+                    onClick = { onSelectPreset(preset.key) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = DarkSurface,
+                    border = if (isSelected) androidx.compose.foundation.BorderStroke(1.5.dp, preset.primary) else null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(preset.gradient)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = preset.persianName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(Icons.Filled.Check, contentDescription = "انتخاب شده", tint = preset.primary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    preferences: UserPreferences,
+    onSetNotifications: (Boolean) -> Unit,
+    onSetDailySummary: (Boolean, Int, Int) -> Unit,
+    onSetPersianDigits: (Boolean) -> Unit,
+    onTestNotification: () -> Unit,
+    onResetCoachTour: () -> Unit,
+    onReopenOnboarding: () -> Unit,
+    onClearAllData: () -> Unit,
+    onBack: () -> Unit
+) {
+    val accent = LocalAccentTheme.current
+    var showTimePicker by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .navigationBarsPadding()
+    ) {
+        SubScreenTopBar(title = "تنظیمات", onBack = onBack)
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("اعلان‌ها و یادآورها", style = MaterialTheme.typography.titleMedium, color = accent.primary, fontWeight = FontWeight.Bold)
+                        SettingSwitchRow(
+                            title = "فعال‌سازی اعلان‌های یادآور",
+                            subtitle = "ارسال اعلان محلی برای هدف‌ها، عادت‌ها و فعالیت‌ها",
+                            checked = preferences.notificationsEnabled,
+                            onCheckedChange = onSetNotifications
+                        )
+                        SettingSwitchRow(
+                            title = "یادآور مرور روزانه",
+                            subtitle = "ساعت ${PersianTextUtils.formatTime(preferences.dailySummaryHour, preferences.dailySummaryMinute, preferences.usePersianDigits)}",
+                            checked = preferences.dailySummaryEnabled,
+                            onCheckedChange = { enabled ->
+                                onSetDailySummary(enabled, preferences.dailySummaryHour, preferences.dailySummaryMinute)
+                            }
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { showTimePicker = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent.pillBg, contentColor = accent.primary),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("تنظیم ساعت مرور")
+                            }
+                            Button(
+                                onClick = onTestNotification,
+                                colors = ButtonDefaults.buttonColors(containerColor = accent.primary, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تست اعلان")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("نمایش و راهنما", style = MaterialTheme.typography.titleMedium, color = accent.primary, fontWeight = FontWeight.Bold)
+                        SettingSwitchRow(
+                            title = "استفاده از اعداد فارسی",
+                            subtitle = "نمایش تاریخ‌ها و آمار با ارقام فارسی (۰ تا ۹)",
+                            checked = preferences.usePersianDigits,
+                            onCheckedChange = onSetPersianDigits
+                        )
+                        Surface(
+                            onClick = onResetCoachTour,
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkSurfaceElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Replay, contentDescription = null, tint = accent.primary)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("نمایش مجدد نکات راهنمای صفحه امروز", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        Surface(
+                            onClick = onReopenOnboarding,
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkSurfaceElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = accent.primary)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("مرور دوباره صفحات معرفی اولیه", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    onClick = { showResetConfirm = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = DarkSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = DangerRed)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("پاکسازی کامل داده‌های محلی", color = DangerRed, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                            Text("حذف تمام هدف‌ها، عادت‌ها، فعالیت‌ها و گفتگوها از حافظه گوشی", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showTimePicker) {
+        PersianTimePickerDialog(
+            initialHour = preferences.dailySummaryHour,
+            initialMinute = preferences.dailySummaryMinute,
+            usePersianDigits = preferences.usePersianDigits,
+            onTimeSelected = { h, m ->
+                onSetDailySummary(true, h, m)
+                showTimePicker = false
+            },
+            onDismiss = { showTimePicker = false }
+        )
+    }
+
+    if (showResetConfirm) {
+        ConfirmDeleteDialog(
+            title = "پاکسازی پایگاه‌داده",
+            message = "تمام داده‌های ذخیره شده روی این گوشی به‌طور دائمی حذف خواهند شد. ادامه می‌دهید؟",
+            onConfirm = {
+                onClearAllData()
+                showResetConfirm = false
+            },
+            onDismiss = { showResetConfirm = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val accent = LocalAccentTheme.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = accent.primary,
+                checkedTrackColor = accent.pillBg,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = DarkSurfaceElevated
+            )
+        )
+    }
+}
+
+@Composable
+fun AboutAndGuideScreen(
+    onReopenOnboarding: () -> Unit,
+    onBack: () -> Unit
+) {
+    val accent = LocalAccentTheme.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .navigationBarsPadding()
+    ) {
+        SubScreenTopBar(title = "درباره همراه تک1 و حریم خصوصی", onBack = onBack)
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = SuccessGreen)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("۱۰۰٪ محلی و بدون سرور", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "همراه تک1 تمامی هدف‌ها، عادت‌ها، فعالیت‌ها، روتین‌ها و تاریخچه گفتگوهای دستیار را فقط در پایگاه‌داده داخلی گوشی شما (Room و DataStore) ذخیره می‌کند.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = "هیچ حساب کاربری ابری، سرور خارجی یا پشتیبان‌گیری خودکار روی اینترنت وجود ندارد؛ بنابراین پاک کردن داده‌های برنامه یا حذف نصب برنامه، اطلاعات محلی را پاک خواهد کرد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = accent.primary
+                        )
+                    }
+                }
+            }
+
+            item {
+                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("امکانات دستیار آفلاین", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "دستیار هوشمند همراه تک1 با موتور پردازش قوانین محلی به زبان فارسی کار می‌کند و می‌تواند بدون اینترنت هدف و عادت و فعالیت بسازد، هدف را به کارهای کوچک تقسیم کند و برنامه روزانه پیشنهاد دهد.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            item {
+                Button(
+                    onClick = onReopenOnboarding,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent.primary, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Text("مشاهده مجدد راهنمای شروع", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}

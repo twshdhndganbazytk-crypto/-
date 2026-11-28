@@ -1,0 +1,679 @@
+package com.example.presentation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.PlanYarApplication
+import com.example.data.local.entity.ActivityTaskEntity
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.GoalEntity
+import com.example.data.local.entity.HabitEntity
+import com.example.data.local.entity.HabitLogEntity
+import com.example.data.local.entity.ReminderEntity
+import com.example.data.local.entity.RoutineEntity
+import com.example.data.local.entity.RoutineStepEntity
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.PlannerRepository
+import com.example.domain.OfflineAssistantEngine
+import com.example.notifications.ReminderScheduler
+import com.example.utilities.JalaliCalendar
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class PlannerViewModel(
+    private val repository: PlannerRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val reminderScheduler: ReminderScheduler,
+    private val assistantEngine: OfflineAssistantEngine
+) : ViewModel() {
+
+    private val selectedEpochDayFlow = MutableStateFlow(JalaliCalendar.todayEpochDay())
+
+    private val _feedback = MutableSharedFlow<ActionFeedback>()
+    val feedback: SharedFlow<ActionFeedback> = _feedback.asSharedFlow()
+
+    private val _showReviewDialog = MutableStateFlow(false)
+    val showReviewDialog: StateFlow<Boolean> = _showReviewDialog.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val firstLaunch = preferencesRepository.recordFirstLaunchIfNeeded()
+            val prefs = preferencesRepository.preferencesFlow.first()
+            val now = System.currentTimeMillis()
+            val elapsed = now - firstLaunch
+            val oneHour = 60 * 60 * 1000L
+
+            if (!prefs.reviewReminderScheduled && !prefs.reviewDialogShown) {
+                val remaining = (oneHour - elapsed).coerceAtLeast(1_000L)
+                reminderScheduler.scheduleReviewReminder(remaining)
+                preferencesRepository.setReviewReminderScheduled(true)
+            }
+        }
+    }
+
+    fun setShowReviewDialog(show: Boolean) {
+        _showReviewDialog.value = show
+        if (!show) {
+            viewModelScope.launch {
+                preferencesRepository.setReviewDialogShown(true)
+            }
+        }
+    }
+
+    val uiState: StateFlow<PlannerUiState> = combine(
+        preferencesRepository.preferencesFlow,
+        selectedEpochDayFlow,
+        repository.categories,
+        repository.goals,
+        repository.habits,
+        repository.habitLogs,
+        repository.activities,
+        repository.routines,
+        repository.routineSteps,
+        repository.reminders,
+        repository.assistantMessages
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        PlannerUiState(
+            isLoading = false,
+            preferences = values[0] as com.example.data.preferences.UserPreferences,
+            selectedEpochDay = values[1] as Long,
+            categories = values[2] as List<CategoryEntity>,
+            goals = values[3] as List<GoalEntity>,
+            habits = values[4] as List<HabitEntity>,
+            habitLogs = values[5] as List<HabitLogEntity>,
+            activities = values[6] as List<ActivityTaskEntity>,
+            routines = values[7] as List<RoutineEntity>,
+            routineSteps = values[8] as List<RoutineStepEntity>,
+            reminders = values[9] as List<ReminderEntity>,
+            assistantMessages = values[10] as List<com.example.data.local.entity.AssistantMessageEntity>
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = PlannerUiState()
+    )
+
+    fun selectDay(epochDay: Long) {
+        selectedEpochDayFlow.value = epochDay
+    }
+
+    // Onboarding & Coach Tour
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            preferencesRepository.setOnboardingCompleted(true)
+        }
+    }
+
+    fun reopenOnboarding() {
+        viewModelScope.launch {
+            preferencesRepository.setOnboardingCompleted(false)
+        }
+    }
+
+    fun advanceCoachStep(totalSteps: Int) {
+        viewModelScope.launch {
+            val current = uiState.value.preferences.coachStepIndex
+            if (current + 1 >= totalSteps) {
+                preferencesRepository.setCoachTourDismissed(true)
+            } else {
+                preferencesRepository.setCoachStepIndex(current + 1)
+            }
+        }
+    }
+
+    fun dismissCoachTour() {
+        viewModelScope.launch {
+            preferencesRepository.setCoachTourDismissed(true)
+        }
+    }
+
+    fun resetCoachTour() {
+        viewModelScope.launch {
+            preferencesRepository.setCoachStepIndex(0)
+            preferencesRepository.setCoachTourDismissed(false)
+        }
+    }
+
+    // Profile & Theme & Settings
+    fun updateProfile(name: String, bio: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateProfile(name, bio)
+            _feedback.emit(ActionFeedback.Success("پروفایل با موفقیت به‌روزرسانی شد."))
+        }
+    }
+
+    fun selectAccentTheme(key: String) {
+        viewModelScope.launch {
+            preferencesRepository.setAccentTheme(key)
+        }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setNotificationsEnabled(enabled)
+        }
+    }
+
+    fun setDailySummaryReminder(enabled: Boolean, hour: Int, minute: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setDailySummaryReminder(enabled, hour, minute)
+            if (enabled) {
+                reminderScheduler.scheduleDailyReminder(
+                    uniqueTag = "daily_summary_reminder",
+                    notificationId = 8001,
+                    title = "مرور روزانه همراه تک1",
+                    message = "وقت بررسی پیشرفت امروز و برنامه‌ریزی فردا است!",
+                    hour = hour,
+                    minute = minute
+                )
+            } else {
+                reminderScheduler.cancelReminder("daily_summary_reminder")
+            }
+        }
+    }
+
+    fun setUsePersianDigits(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setUsePersianDigits(enabled)
+        }
+    }
+
+    fun sendTestNotification() {
+        reminderScheduler.sendImmediateTestNotification()
+    }
+
+    // Categories
+    fun saveCategory(name: String, colorHex: Long, editing: CategoryEntity? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch { _feedback.emit(ActionFeedback.Error("نام دسته‌بندی نمی‌تواند خالی باشد.")) }
+            return
+        }
+        viewModelScope.launch {
+            if (editing != null) {
+                repository.updateCategory(editing.copy(name = trimmed, colorHex = colorHex))
+                _feedback.emit(ActionFeedback.Success("دسته‌بندی ویرایش شد."))
+            } else {
+                repository.saveCategory(CategoryEntity(name = trimmed, colorHex = colorHex))
+                _feedback.emit(ActionFeedback.Success("دسته‌بندی جدید اضافه شد."))
+            }
+        }
+    }
+
+    fun deleteCategory(category: CategoryEntity) {
+        viewModelScope.launch {
+            repository.deleteCategory(category)
+            _feedback.emit(ActionFeedback.Success("دسته‌بندی حذف شد."))
+        }
+    }
+
+    // Goals
+    fun saveGoal(
+        goalId: Long?,
+        title: String,
+        description: String,
+        categoryId: Long?,
+        startEpochDay: Long,
+        endEpochDay: Long?,
+        status: String,
+        progress: Int,
+        priority: Int,
+        reminderEnabled: Boolean,
+        reminderHour: Int,
+        reminderMinute: Int,
+        onSaved: () -> Unit
+    ) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch { _feedback.emit(ActionFeedback.Error("لطفاً عنوان هدف را وارد کنید.")) }
+            return
+        }
+        if (endEpochDay != null && endEpochDay < startEpochDay) {
+            viewModelScope.launch { _feedback.emit(ActionFeedback.Error("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.")) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val existing = goalId?.let { repository.getGoalById(it) }
+                val entity = GoalEntity(
+                    id = goalId ?: 0L,
+                    title = trimmed,
+                    description = description.trim(),
+                    categoryId = categoryId,
+                    startEpochDay = startEpochDay,
+                    endEpochDay = endEpochDay,
+                    status = if (progress >= 100) "COMPLETED" else status,
+                    progress = progress.coerceIn(0, 100),
+                    priority = priority,
+                    reminderEnabled = reminderEnabled,
+                    reminderHour = reminderHour,
+                    reminderMinute = reminderMinute,
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                    completedAt = if (progress >= 100 || status == "COMPLETED") System.currentTimeMillis() else null
+                )
+                val savedId = repository.saveGoal(entity)
+                val tag = "goal_$savedId"
+                if (reminderEnabled) {
+                    val reqId = reminderScheduler.scheduleDailyReminder(
+                        uniqueTag = tag,
+                        notificationId = 10000 + savedId.toInt(),
+                        title = "یادآور هدف: $trimmed",
+                        message = "امروز یک قدم به هدف «$trimmed» نزدیک‌تر شو!",
+                        hour = reminderHour,
+                        minute = reminderMinute
+                    )
+                    repository.replaceReminderForTarget(
+                        ReminderEntity(
+                            targetType = "GOAL",
+                            targetId = savedId,
+                            title = trimmed,
+                            message = "یادآور هدف",
+                            hour = reminderHour,
+                            minute = reminderMinute,
+                            epochDay = startEpochDay,
+                            isRepeatingDaily = true,
+                            workRequestUuid = reqId
+                        )
+                    )
+                } else {
+                    reminderScheduler.cancelReminder(tag)
+                    repository.removeReminderForTarget("GOAL", savedId)
+                }
+                _feedback.emit(ActionFeedback.Success("هدف با موفقیت ذخیره شد."))
+                onSaved()
+            } catch (e: Exception) {
+                _feedback.emit(ActionFeedback.Error("خطا در ذخیره هدف: ${e.localizedMessage ?: ""}"))
+            }
+        }
+    }
+
+    fun updateGoalStatus(goal: GoalEntity, newStatus: String) {
+        viewModelScope.launch {
+            val updated = goal.copy(
+                status = newStatus,
+                progress = if (newStatus == "COMPLETED") 100 else goal.progress,
+                completedAt = if (newStatus == "COMPLETED") System.currentTimeMillis() else null
+            )
+            repository.updateGoal(updated)
+            _feedback.emit(ActionFeedback.Success("وضعیت هدف به‌روزرسانی شد."))
+        }
+    }
+
+    fun updateGoalProgress(goal: GoalEntity, newProgress: Int) {
+        viewModelScope.launch {
+            val clamped = newProgress.coerceIn(0, 100)
+            val newStatus = when {
+                clamped == 100 -> "COMPLETED"
+                clamped > 0 && goal.status == "NOT_STARTED" -> "ACTIVE"
+                else -> goal.status
+            }
+            repository.updateGoal(
+                goal.copy(
+                    progress = clamped,
+                    status = newStatus,
+                    completedAt = if (clamped == 100) System.currentTimeMillis() else null
+                )
+            )
+        }
+    }
+
+    fun deleteGoal(goalId: Long) {
+        viewModelScope.launch {
+            reminderScheduler.cancelReminder("goal_$goalId")
+            repository.deleteGoal(goalId)
+            _feedback.emit(ActionFeedback.Success("هدف حذف شد."))
+        }
+    }
+
+    // Habits
+    fun saveHabit(
+        habitId: Long?,
+        title: String,
+        description: String,
+        categoryId: Long?,
+        frequencyType: String,
+        targetDaysPerWeek: Int,
+        startEpochDay: Long,
+        status: String,
+        reminderEnabled: Boolean,
+        reminderHour: Int,
+        reminderMinute: Int,
+        onSaved: () -> Unit
+    ) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch { _feedback.emit(ActionFeedback.Error("لطفاً عنوان عادت را وارد کنید.")) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val existing = habitId?.let { repository.getHabitById(it) }
+                val entity = HabitEntity(
+                    id = habitId ?: 0L,
+                    title = trimmed,
+                    description = description.trim(),
+                    categoryId = categoryId,
+                    frequencyType = frequencyType,
+                    targetDaysPerWeek = targetDaysPerWeek.coerceIn(1, 7),
+                    startEpochDay = startEpochDay,
+                    status = status,
+                    currentStreak = existing?.currentStreak ?: 0,
+                    bestStreak = existing?.bestStreak ?: 0,
+                    reminderEnabled = reminderEnabled,
+                    reminderHour = reminderHour,
+                    reminderMinute = reminderMinute,
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                )
+                val savedId = repository.saveHabit(entity)
+                val tag = "habit_$savedId"
+                if (reminderEnabled) {
+                    val reqId = reminderScheduler.scheduleDailyReminder(
+                        uniqueTag = tag,
+                        notificationId = 20000 + savedId.toInt(),
+                        title = "یادآور عادت: $trimmed",
+                        message = "زمان انجام عادت «$trimmed» فرا رسیده است!",
+                        hour = reminderHour,
+                        minute = reminderMinute
+                    )
+                    repository.replaceReminderForTarget(
+                        ReminderEntity(
+                            targetType = "HABIT",
+                            targetId = savedId,
+                            title = trimmed,
+                            message = "یادآور عادت",
+                            hour = reminderHour,
+                            minute = reminderMinute,
+                            epochDay = startEpochDay,
+                            isRepeatingDaily = true,
+                            workRequestUuid = reqId
+                        )
+                    )
+                } else {
+                    reminderScheduler.cancelReminder(tag)
+                    repository.removeReminderForTarget("HABIT", savedId)
+                }
+                _feedback.emit(ActionFeedback.Success("عادت با موفقیت ذخیره شد."))
+                onSaved()
+            } catch (e: Exception) {
+                _feedback.emit(ActionFeedback.Error("خطا در ذخیره عادت."))
+            }
+        }
+    }
+
+    fun toggleHabitForDay(habitId: Long, epochDay: Long) {
+        viewModelScope.launch {
+            repository.toggleHabitCompletion(habitId, epochDay)
+        }
+    }
+
+    fun updateHabitStatus(habit: HabitEntity, newStatus: String) {
+        viewModelScope.launch {
+            repository.updateHabit(habit.copy(status = newStatus))
+            _feedback.emit(ActionFeedback.Success("وضعیت عادت تغییر کرد."))
+        }
+    }
+
+    fun deleteHabit(habitId: Long) {
+        viewModelScope.launch {
+            reminderScheduler.cancelReminder("habit_$habitId")
+            repository.deleteHabit(habitId)
+            _feedback.emit(ActionFeedback.Success("عادت حذف شد."))
+        }
+    }
+
+    // Activities
+    fun saveActivity(
+        activityId: Long?,
+        title: String,
+        description: String,
+        categoryId: Long?,
+        goalId: Long?,
+        dateEpochDay: Long,
+        startTimeMinutes: Int?,
+        durationMinutes: Int,
+        priority: Int,
+        reminderEnabled: Boolean,
+        reminderHour: Int,
+        reminderMinute: Int,
+        onSaved: () -> Unit
+    ) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch { _feedback.emit(ActionFeedback.Error("لطفاً عنوان فعالیت را وارد کنید.")) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val existing = activityId?.let { repository.getActivityById(it) }
+                val entity = ActivityTaskEntity(
+                    id = activityId ?: 0L,
+                    title = trimmed,
+                    description = description.trim(),
+                    categoryId = categoryId,
+                    goalId = goalId,
+                    dateEpochDay = dateEpochDay,
+                    startTimeMinutes = startTimeMinutes,
+                    durationMinutes = durationMinutes.coerceAtLeast(5),
+                    priority = priority,
+                    isCompleted = existing?.isCompleted ?: false,
+                    isArchived = existing?.isArchived ?: false,
+                    reminderEnabled = reminderEnabled,
+                    reminderHour = reminderHour,
+                    reminderMinute = reminderMinute,
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                    completedAt = existing?.completedAt
+                )
+                val savedId = repository.saveActivity(entity)
+                val tag = "activity_$savedId"
+                if (reminderEnabled) {
+                    val reqId = reminderScheduler.scheduleOneTimeReminder(
+                        uniqueTag = tag,
+                        notificationId = 30000 + savedId.toInt(),
+                        title = "یادآور فعالیت: $trimmed",
+                        message = "فعالیت «$trimmed» برای امروز برنامه‌ریزی شده است.",
+                        epochDay = dateEpochDay,
+                        hour = reminderHour,
+                        minute = reminderMinute
+                    )
+                    repository.replaceReminderForTarget(
+                        ReminderEntity(
+                            targetType = "ACTIVITY",
+                            targetId = savedId,
+                            title = trimmed,
+                            message = "یادآور فعالیت",
+                            hour = reminderHour,
+                            minute = reminderMinute,
+                            epochDay = dateEpochDay,
+                            isRepeatingDaily = false,
+                            workRequestUuid = reqId
+                        )
+                    )
+                } else {
+                    reminderScheduler.cancelReminder(tag)
+                    repository.removeReminderForTarget("ACTIVITY", savedId)
+                }
+                _feedback.emit(ActionFeedback.Success("فعالیت با موفقیت ثبت شد."))
+                onSaved()
+            } catch (e: Exception) {
+                _feedback.emit(ActionFeedback.Error("خطا در ذخیره فعالیت."))
+            }
+        }
+    }
+
+    fun toggleActivityComplete(activity: ActivityTaskEntity) {
+        viewModelScope.launch {
+            repository.toggleActivityComplete(activity)
+        }
+    }
+
+    fun toggleActivityArchive(activity: ActivityTaskEntity) {
+        viewModelScope.launch {
+            repository.updateActivity(activity.copy(isArchived = !activity.isArchived))
+            _feedback.emit(
+                ActionFeedback.Success(
+                    if (!activity.isArchived) "فعالیت بایگانی شد." else "فعالیت از بایگانی خارج شد."
+                )
+            )
+        }
+    }
+
+    fun deleteActivity(activity: ActivityTaskEntity) {
+        viewModelScope.launch {
+            reminderScheduler.cancelReminder("activity_${activity.id}")
+            repository.deleteActivity(activity)
+            _feedback.emit(ActionFeedback.Success("فعالیت حذف شد."))
+        }
+    }
+
+    // Routines
+    fun saveRoutine(
+        routineId: Long?,
+        title: String,
+        description: String,
+        executionHour: Int,
+        executionMinute: Int,
+        reminderEnabled: Boolean,
+        steps: List<Pair<String, Int>>,
+        onSaved: () -> Unit
+    ) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch { _feedback.emit(ActionFeedback.Error("نام روتین نمی‌تواند خالی باشد.")) }
+            return
+        }
+        viewModelScope.launch {
+            val savedId = repository.saveRoutine(
+                RoutineEntity(
+                    id = routineId ?: 0L,
+                    title = trimmed,
+                    description = description.trim(),
+                    executionHour = executionHour,
+                    executionMinute = executionMinute,
+                    isActive = true,
+                    reminderEnabled = reminderEnabled
+                )
+            )
+            if (routineId == null) {
+                steps.filter { it.first.isNotBlank() }.forEachIndexed { idx, (stepTitle, mins) ->
+                    repository.addRoutineStep(
+                        RoutineStepEntity(
+                            routineId = savedId,
+                            title = stepTitle.trim(),
+                            durationMinutes = mins.coerceAtLeast(1),
+                            orderIndex = idx
+                        )
+                    )
+                }
+            }
+            val tag = "routine_$savedId"
+            if (reminderEnabled) {
+                val reqId = reminderScheduler.scheduleDailyReminder(
+                    uniqueTag = tag,
+                    notificationId = 40000 + savedId.toInt(),
+                    title = "زمان روتین: $trimmed",
+                    message = "وقت شروع روتین روزانه «$trimmed» است.",
+                    hour = executionHour,
+                    minute = executionMinute
+                )
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "ROUTINE",
+                        targetId = savedId,
+                        title = trimmed,
+                        message = "یادآور روتین",
+                        hour = executionHour,
+                        minute = executionMinute,
+                        epochDay = JalaliCalendar.todayEpochDay(),
+                        isRepeatingDaily = true,
+                        workRequestUuid = reqId
+                    )
+                )
+            } else {
+                reminderScheduler.cancelReminder(tag)
+                repository.removeReminderForTarget("ROUTINE", savedId)
+            }
+            _feedback.emit(ActionFeedback.Success("روتین ذخیره شد."))
+            onSaved()
+        }
+    }
+
+    fun addStepToRoutine(routineId: Long, stepTitle: String, durationMinutes: Int, orderIndex: Int) {
+        if (stepTitle.isBlank()) return
+        viewModelScope.launch {
+            repository.addRoutineStep(
+                RoutineStepEntity(
+                    routineId = routineId,
+                    title = stepTitle.trim(),
+                    durationMinutes = durationMinutes.coerceAtLeast(1),
+                    orderIndex = orderIndex
+                )
+            )
+        }
+    }
+
+    fun deleteRoutineStep(stepId: Long) {
+        viewModelScope.launch {
+            repository.deleteRoutineStep(stepId)
+        }
+    }
+
+    fun toggleRoutineStepToday(step: RoutineStepEntity) {
+        viewModelScope.launch {
+            repository.toggleRoutineStepToday(step, JalaliCalendar.todayEpochDay())
+        }
+    }
+
+    fun deleteRoutine(routineId: Long) {
+        viewModelScope.launch {
+            reminderScheduler.cancelReminder("routine_$routineId")
+            repository.deleteRoutine(routineId)
+            _feedback.emit(ActionFeedback.Success("روتین حذف شد."))
+        }
+    }
+
+    // Smart Offline Assistant
+    fun sendAssistantMessage(input: String) {
+        if (input.isBlank()) return
+        viewModelScope.launch {
+            assistantEngine.processUserMessage(input)
+        }
+    }
+
+    fun clearAssistantHistory() {
+        viewModelScope.launch {
+            repository.clearAssistantMessages()
+        }
+    }
+
+    fun clearAllLocalData() {
+        viewModelScope.launch {
+            repository.clearAllLocalData()
+            _feedback.emit(ActionFeedback.Success("تمامی داده‌های محلی پاکسازی شدند."))
+        }
+    }
+
+    companion object {
+        fun factory(app: PlanYarApplication): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return PlannerViewModel(
+                        repository = app.repository,
+                        preferencesRepository = app.preferencesRepository,
+                        reminderScheduler = app.reminderScheduler,
+                        assistantEngine = app.assistantEngine
+                    ) as T
+                }
+            }
+    }
+}
