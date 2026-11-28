@@ -14,6 +14,12 @@ import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
 import com.example.data.repository.PlannerRepository
 import com.example.domain.OfflineAssistantEngine
+import com.example.domain.assistant.AssistantModel
+import com.example.domain.assistant.AssistantPromptInput
+import com.example.domain.assistant.DetectedIntent
+import com.example.domain.assistant.GPTResponseEngine
+import com.example.domain.assistant.PlannerAssistantMemory
+import com.example.domain.assistant.PlannerAssistantTools
 import com.example.features.onboarding.OnboardingScreen
 import com.example.ui.theme.PlanYarTheme
 import com.example.utilities.JalaliCalendar
@@ -197,5 +203,60 @@ class ExampleRobolectricTest {
 
         composeTestRule.waitForIdle()
         assertEquals(LayoutDirection.Rtl, detectedDirection)
+    }
+
+    @Test
+    fun gptResponseEngine_executesFullSevenStepPipeline() = runTest {
+        var capturedPrompt: AssistantPromptInput? = null
+        val fakeModel = object : AssistantModel {
+            override suspend fun detectIntent(userMessage: String): DetectedIntent {
+                return if (userMessage.contains("بساز")) {
+                    DetectedIntent(
+                        intentType = "DATABASE_ACTION",
+                        requiresTool = true,
+                        tool = "CREATE_GOAL",
+                        parametersJson = """{"title":"یادگیری کاتلین","daysFromNow":14,"priority":3}"""
+                    )
+                } else {
+                    DetectedIntent(intentType = "CHAT", requiresTool = false, tool = null)
+                }
+            }
+
+            override suspend fun generate(prompt: AssistantPromptInput): String {
+                capturedPrompt = prompt
+                val toolSummary = prompt.toolResult?.summaryText
+                return if (toolSummary != null) {
+                    "  $toolSummary  "
+                } else {
+                    "پاسخ دقیق به: ${prompt.question}"
+                }
+            }
+
+            override suspend fun validate(answer: String, prompt: AssistantPromptInput): String {
+                return answer.trim()
+            }
+        }
+
+        val engine = GPTResponseEngine(
+            model = fakeModel,
+            memory = PlannerAssistantMemory(repository),
+            tools = PlannerAssistantTools(repository)
+        )
+
+        val goalMsg = engine.process("یک هدف یادگیری کاتلین بساز", userName = "علی")
+        assertEquals("GOAL_CREATED", goalMsg.actionTag)
+        assertEquals(1, repository.getGoalsOnce().size)
+        assertEquals("یادگیری کاتلین", repository.getGoalsOnce().first().title)
+        assertNotNull(capturedPrompt)
+        assertEquals(
+            "پاسخ دقیق، مرتبط، شفاف و به زبان کاربر بده. اطلاعات نامطمئن را قطعی اعلام نکن.",
+            capturedPrompt?.instructions
+        )
+
+        val chatMsg = engine.process("الان چه هدف‌هایی دارم؟", userName = "علی")
+        assertNull(chatMsg.actionTag)
+        assertTrue(capturedPrompt?.context?.appSnapshotSummary?.contains("یادگیری کاتلین") == true)
+        assertTrue(capturedPrompt?.context?.recentConversation?.isNotEmpty() == true)
+        assertEquals("پاسخ دقیق به: الان چه هدف‌هایی دارم؟", chatMsg.text)
     }
 }

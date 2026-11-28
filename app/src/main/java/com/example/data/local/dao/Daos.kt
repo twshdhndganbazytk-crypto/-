@@ -196,6 +196,9 @@ interface AssistantMessageDao {
     @Query("SELECT * FROM assistant_messages ORDER BY timestamp ASC, id ASC")
     fun observeAll(): Flow<List<AssistantMessageEntity>>
 
+    @Query("SELECT * FROM assistant_messages ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    suspend fun getRecentOnce(limit: Int): List<AssistantMessageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: AssistantMessageEntity): Long
 

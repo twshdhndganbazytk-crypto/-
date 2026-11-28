@@ -98,7 +98,7 @@ fun AssistantScreen(
             .imePadding()
     ) {
         SubScreenTopBar(
-            title = "دستیار هوشمند همراه تک1",
+            title = "TAK1 GPT (دستیار هوشمند)",
             onBack = onBack,
             trailingContent = {
                 if (messages.isNotEmpty()) {
@@ -109,7 +109,7 @@ fun AssistantScreen(
             }
         )
 
-        // Gemini AI Badge & App Access Banner
+        // TAK1 GPT AI Badge & App Access Banner
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = DarkSurface,
@@ -123,7 +123,7 @@ fun AssistantScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(accent.gradient),
                     contentAlignment = Alignment.Center
@@ -133,13 +133,13 @@ fun AssistantScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "متصل به هوش مصنوعی جمینای (Gemini)",
+                        text = "TAK1 GPT • دستیار هوش مصنوعی فارسی، دقیق و مفید",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                     Text(
-                        text = "دسترسی کامل به اهداف، فعالیت‌ها، عادت‌ها و تقویم — پاسخ به تمام سوالات و اجرای مستقیم دستورات در برنامه.",
+                        text = "با حافظه پیوسته گفتگو و دسترسی کامل به تمام اهداف، فعالیت‌ها، عادت‌ها و تقویم برنامه.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -178,14 +178,14 @@ fun AssistantScreen(
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "سلام! من دستیار هوشمند همراه تک1 هستم",
+                                text = "سلام! من TAK1 GPT هستم",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "به کل اهداف، برنامه‌ها و اطلاعات شما دسترسی دارم. می‌تونید هر سوالی بپرسید، از من بخواهید کارهاتون رو زمان‌بندی کنم، هدف یا فعالیت جدید بسازم، یا براتون انگیزه و راهنمایی بیارم!",
+                                text = "یک دستیار هوش مصنوعی فارسی، دقیق و مفید همراه تک1 با حافظه گفتگوی پیوسته و دسترسی مستقیم به اهداف، فعالیت‌ها، عادت‌ها و روتین‌های شما. هر سوالی دارید بپرسید یا دستور بدهید!",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 lineHeight = MaterialTheme.typography.bodySmall.lineHeight
@@ -312,7 +312,7 @@ fun AssistantScreen(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text("سوال بپرسید یا دستور فارسی بنویسید...", color = TextMuted) },
+                placeholder = { Text("از TAK1 GPT بپرسید یا دستور بدهید...", color = TextMuted) },
                 singleLine = true,
                 enabled = !isThinking,
                 shape = RoundedCornerShape(14.dp),

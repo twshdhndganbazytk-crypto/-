@@ -225,6 +225,9 @@ class PlannerRepository(private val db: AppDatabase) {
     suspend fun addAssistantMessage(message: AssistantMessageEntity): Long =
         assistantDao.insert(message)
 
+    suspend fun getRecentAssistantMessagesOnce(limit: Int = 10): List<AssistantMessageEntity> =
+        assistantDao.getRecentOnce(limit).reversed()
+
     suspend fun clearAssistantMessages() = assistantDao.clearAll()
 
     // Reset all local data (user requested in settings)

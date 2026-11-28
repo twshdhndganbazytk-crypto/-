@@ -14,7 +14,7 @@ import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
-import com.example.domain.GeminiAssistantEngine
+import com.example.domain.assistant.GPTResponseEngine
 import com.example.notifications.ReminderScheduler
 import com.example.utilities.JalaliCalendar
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,7 +33,7 @@ class PlannerViewModel(
     private val repository: PlannerRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val reminderScheduler: ReminderScheduler,
-    private val assistantEngine: GeminiAssistantEngine
+    private val assistantEngine: GPTResponseEngine
 ) : ViewModel() {
 
     private val selectedEpochDayFlow = MutableStateFlow(JalaliCalendar.todayEpochDay())
@@ -652,7 +652,7 @@ class PlannerViewModel(
             _isAssistantThinking.value = true
             try {
                 val userName = uiState.value.preferences.userName.takeIf { it.isNotBlank() }
-                assistantEngine.processUserMessage(trimmed, userName)
+                assistantEngine.process(trimmed, userName)
             } finally {
                 _isAssistantThinking.value = false
             }
