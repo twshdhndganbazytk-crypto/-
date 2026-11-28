@@ -118,6 +118,9 @@ interface ActivityDao {
     @Query("SELECT * FROM activities WHERE id = :id")
     suspend fun getByIdOnce(id: Long): ActivityTaskEntity?
 
+    @Query("SELECT * FROM activities WHERE isArchived = 0 ORDER BY dateEpochDay ASC, startTimeMinutes ASC")
+    suspend fun getAllOnce(): List<ActivityTaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(activity: ActivityTaskEntity): Long
 

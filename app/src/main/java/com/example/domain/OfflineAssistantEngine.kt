@@ -12,17 +12,27 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
 
     suspend fun processUserMessage(rawInput: String): AssistantMessageEntity {
         val text = rawInput.trim()
-        val normalized = PersianTextUtils.toEnglishDigits(text)
-        val today = JalaliCalendar.todayEpochDay()
-
         repository.addAssistantMessage(
             AssistantMessageEntity(
                 text = text,
                 isFromUser = true
             )
         )
+        val reply = generateOfflineReply(text)
+        val assistantMsg = AssistantMessageEntity(
+            text = reply.first,
+            isFromUser = false,
+            actionTag = reply.second
+        )
+        repository.addAssistantMessage(assistantMsg)
+        return assistantMsg
+    }
 
-        val reply: Pair<String, String?> = when {
+    suspend fun generateOfflineReply(text: String): Pair<String, String?> {
+        val normalized = PersianTextUtils.toEnglishDigits(text)
+        val today = JalaliCalendar.todayEpochDay()
+
+        return when {
             isHelpQuery(normalized) -> helpReply()
             isSummaryQuery(normalized) -> buildDailySummary(today)
             isUnfinishedQuery(normalized) -> buildUnfinishedList(today)
@@ -33,14 +43,6 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
             isCreateTaskCommand(normalized) -> createTaskFromCommand(text, normalized, today)
             else -> fallbackRuleReply()
         }
-
-        val assistantMsg = AssistantMessageEntity(
-            text = reply.first,
-            isFromUser = false,
-            actionTag = reply.second
-        )
-        repository.addAssistantMessage(assistantMsg)
-        return assistantMsg
     }
 
     private fun isHelpQuery(s: String): Boolean =

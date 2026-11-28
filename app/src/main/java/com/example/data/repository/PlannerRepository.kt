@@ -168,6 +168,7 @@ class PlannerRepository(private val db: AppDatabase) {
     suspend fun getActivityById(id: Long): ActivityTaskEntity? = activityDao.getByIdOnce(id)
     suspend fun getActivitiesForDayOnce(epochDay: Long): List<ActivityTaskEntity> =
         activityDao.getForDayOnce(epochDay)
+    suspend fun getAllActivitiesOnce(): List<ActivityTaskEntity> = activityDao.getAllOnce()
 
     // Routines
     suspend fun saveRoutine(routine: RoutineEntity): Long = routineDao.insert(routine)

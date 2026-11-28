@@ -526,9 +526,9 @@ fun AboutAndGuideScreen(
             item {
                 Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("امکانات دستیار آفلاین", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text("امکانات دستیار هوشمند", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "دستیار هوشمند همراه تک1 با موتور پردازش قوانین محلی به زبان فارسی کار می‌کند و می‌تواند بدون اینترنت هدف و عادت و فعالیت بسازد، هدف را به کارهای کوچک تقسیم کند و برنامه روزانه پیشنهاد دهد.",
+                            text = "دستیار هوشمند همراه تک1 مجهز به مدل هوش مصنوعی پیشرفته جمینای (Gemini) با دسترسی کامل به اهداف، فعالیت‌ها، عادت‌ها و روتین‌های شما است. می‌توانید هر سوالی بپرسید و دستورات برنامه‌ریزی را مستقیماً اجرا کنید. در شرایط عدم دسترسی به اینترنت، پردازشگر محلی به عنوان پشتیبان فعال خواهد بود.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )

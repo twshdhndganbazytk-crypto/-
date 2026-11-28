@@ -200,7 +200,7 @@ fun PlanYarBottomNavigation(
             ) {
                 Icon(
                     imageVector = Icons.Filled.AutoAwesome,
-                    contentDescription = "دستیار هوشمند آفلاین",
+                    contentDescription = "دستیار هوشمند",
                     tint = Color.White,
                     modifier = Modifier.size(26.dp)
                 )

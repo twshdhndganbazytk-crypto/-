@@ -13,6 +13,7 @@ import com.example.navigation.PlanYarApp
 import com.example.presentation.PlannerViewModel
 import com.example.ui.theme.AccentThemePreset
 import com.example.ui.theme.PlanYarTheme
+import com.example.utilities.configureAppCheck
 
 class MainActivity : ComponentActivity() {
     private val viewModel: PlannerViewModel by viewModels {
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         if (intent?.getBooleanExtra("SHOW_REVIEW_DIALOG", false) == true) {
             viewModel.setShowReviewDialog(true)
         }

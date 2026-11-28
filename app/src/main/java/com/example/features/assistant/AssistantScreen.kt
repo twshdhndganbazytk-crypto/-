@@ -25,8 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.OfflineBolt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,18 +61,20 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 private val quickAssistantCommands = listOf(
-    "پیشنهاد برنامه روزانه",
-    "کارهای انجام نشده امروز",
-    "خلاصه پیشرفت",
-    "ساخت هدف یادگیری زبان تا یک ماه آینده",
-    "افزودن کار مطالعه کتاب ساعت ۱۸",
-    "ساخت عادت نوشیدن آب",
-    "تقسیم آخرین هدف"
+    "پیشنهاد برنامه هوشمند برای امروز",
+    "کارهای انجام‌نشده من چیاست؟",
+    "یک هدف یادگیری تا ۱ ماه دیگه بساز",
+    "افزودن کار مطالعه کتاب ساعت ۱۹",
+    "ساخت عادت ورزش روزانه",
+    "برنامه‌ام رو تحلیل کن و انگیزه بده",
+    "تقسیم آخرین هدف به کارهای کوچک",
+    "خلاصه وضعیت و پیشرفت امروز"
 )
 
 @Composable
 fun AssistantScreen(
     messages: List<AssistantMessageEntity>,
+    isThinking: Boolean,
     onSendMessage: (String) -> Unit,
     onClearHistory: () -> Unit,
     onBack: () -> Unit
@@ -80,9 +83,10 @@ fun AssistantScreen(
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, isThinking) {
+        val totalCount = messages.size + if (isThinking) 1 else 0
+        if (totalCount > 0) {
+            listState.animateScrollToItem(totalCount - 1)
         }
     }
 
@@ -94,7 +98,7 @@ fun AssistantScreen(
             .imePadding()
     ) {
         SubScreenTopBar(
-            title = "دستیار هوشمند آفلاین",
+            title = "دستیار هوشمند همراه تک1",
             onBack = onBack,
             trailingContent = {
                 if (messages.isNotEmpty()) {
@@ -105,7 +109,7 @@ fun AssistantScreen(
             }
         )
 
-        // Honest Offline Rule-Based Banner
+        // Gemini AI Badge & App Access Banner
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = DarkSurface,
@@ -117,13 +121,29 @@ fun AssistantScreen(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.OfflineBolt, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "پردازشگر دستورات محلی (آفلاین و بدون سرور یا هوش مصنوعی ابری) — دستورات مستقیم روی پایگاه‌داده گوشی اجرا می‌شوند.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(accent.gradient),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "متصل به هوش مصنوعی جمینای (Gemini)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "دسترسی کامل به اهداف، فعالیت‌ها، عادت‌ها و تقویم — پاسخ به تمام سوالات و اجرای مستقیم دستورات در برنامه.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
             }
         }
 
@@ -144,30 +164,31 @@ fun AssistantScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(52.dp)
+                                    .size(56.dp)
                                     .clip(CircleShape)
                                     .background(accent.gradient),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color.White)
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "سلام! چه کاری برات انجام بدم؟",
+                                text = "سلام! من دستیار هوشمند همراه تک1 هستم",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "می‌تونی یکی از دستورهای سریع پایین رو لمس کنی یا خودت دستور فارسی بنویسی.",
+                                text = "به کل اهداف، برنامه‌ها و اطلاعات شما دسترسی دارم. می‌تونید هر سوالی بپرسید، از من بخواهید کارهاتون رو زمان‌بندی کنم، هدف یا فعالیت جدید بسازم، یا براتون انگیزه و راهنمایی بیارم!",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                lineHeight = MaterialTheme.typography.bodySmall.lineHeight
                             )
                         }
                     }
@@ -196,11 +217,55 @@ fun AssistantScreen(
                                 color = TextPrimary
                             )
                             if (msg.actionTag != null) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = SuccessGreen,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "در برنامه شما اعمال شد",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isThinking) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = DarkSurfaceElevated,
+                            modifier = Modifier.widthIn(max = 280.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = accent.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Text(
-                                    text = "✓ در پایگاه‌داده محلی اعمال شد",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SuccessGreen
+                                    text = "دستیار در حال تفکر و پردازش...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
                                 )
                             }
                         }
@@ -216,7 +281,11 @@ fun AssistantScreen(
         ) {
             items(quickAssistantCommands) { cmd ->
                 Surface(
-                    onClick = { onSendMessage(cmd) },
+                    onClick = {
+                        if (!isThinking) {
+                            onSendMessage(cmd)
+                        }
+                    },
                     shape = RoundedCornerShape(20.dp),
                     color = DarkSurface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, DarkDivider)
@@ -243,8 +312,9 @@ fun AssistantScreen(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text("دستور خود را به فارسی بنویسید...", color = TextMuted) },
+                placeholder = { Text("سوال بپرسید یا دستور فارسی بنویسید...", color = TextMuted) },
                 singleLine = true,
+                enabled = !isThinking,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accent.primary,
@@ -265,14 +335,20 @@ fun AssistantScreen(
             ) {
                 IconButton(
                     onClick = {
-                        if (inputText.isNotBlank()) {
-                            onSendMessage(inputText)
+                        if (inputText.isNotBlank() && !isThinking) {
+                            val msg = inputText
                             inputText = ""
+                            onSendMessage(msg)
                         }
                     },
+                    enabled = !isThinking && inputText.isNotBlank(),
                     modifier = Modifier.testTag("assistant_send_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "ارسال", tint = Color.White)
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "ارسال",
+                        tint = if (!isThinking && inputText.isNotBlank()) Color.White else Color.White.copy(alpha = 0.5f)
+                    )
                 }
             }
         }

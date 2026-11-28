@@ -436,6 +436,7 @@ fun PlanYarApp(
             composable(Routes.ASSISTANT) {
                 AssistantScreen(
                     messages = state.assistantMessages,
+                    isThinking = state.isAssistantThinking,
                     onSendMessage = { viewModel.sendAssistantMessage(it) },
                     onClearHistory = { viewModel.clearAssistantHistory() },
                     onBack = { navController.popBackStack() }

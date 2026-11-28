@@ -14,6 +14,7 @@ import com.example.utilities.JalaliCalendar
 
 data class PlannerUiState(
     val isLoading: Boolean = true,
+    val isAssistantThinking: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val selectedEpochDay: Long = JalaliCalendar.todayEpochDay(),
     val categories: List<CategoryEntity> = emptyList(),

@@ -14,7 +14,7 @@ import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
-import com.example.domain.OfflineAssistantEngine
+import com.example.domain.GeminiAssistantEngine
 import com.example.notifications.ReminderScheduler
 import com.example.utilities.JalaliCalendar
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,10 +33,11 @@ class PlannerViewModel(
     private val repository: PlannerRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val reminderScheduler: ReminderScheduler,
-    private val assistantEngine: OfflineAssistantEngine
+    private val assistantEngine: GeminiAssistantEngine
 ) : ViewModel() {
 
     private val selectedEpochDayFlow = MutableStateFlow(JalaliCalendar.todayEpochDay())
+    private val _isAssistantThinking = MutableStateFlow(false)
 
     private val _feedback = MutableSharedFlow<ActionFeedback>()
     val feedback: SharedFlow<ActionFeedback> = _feedback.asSharedFlow()
@@ -80,11 +81,13 @@ class PlannerViewModel(
         repository.routines,
         repository.routineSteps,
         repository.reminders,
-        repository.assistantMessages
+        repository.assistantMessages,
+        _isAssistantThinking
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         PlannerUiState(
             isLoading = false,
+            isAssistantThinking = values[11] as Boolean,
             preferences = values[0] as com.example.data.preferences.UserPreferences,
             selectedEpochDay = values[1] as Long,
             categories = values[2] as List<CategoryEntity>,
@@ -641,11 +644,18 @@ class PlannerViewModel(
         }
     }
 
-    // Smart Offline Assistant
+    // Smart Assistant with Gemini & App Access
     fun sendAssistantMessage(input: String) {
-        if (input.isBlank()) return
+        val trimmed = input.trim()
+        if (trimmed.isBlank()) return
         viewModelScope.launch {
-            assistantEngine.processUserMessage(input)
+            _isAssistantThinking.value = true
+            try {
+                val userName = uiState.value.preferences.userName.takeIf { it.isNotBlank() }
+                assistantEngine.processUserMessage(trimmed, userName)
+            } finally {
+                _isAssistantThinking.value = false
+            }
         }
     }
 

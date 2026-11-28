@@ -174,7 +174,7 @@ fun PlanYarDrawerSheet(
             )
             DrawerMenuRow(
                 icon = Icons.AutoMirrored.Filled.Chat,
-                label = "گفتگوها (دستیار آفلاین)",
+                label = "گفتگو با دستیار هوشمند",
                 onClick = onOpenAssistant,
                 testTag = "drawer_assistant"
             )
