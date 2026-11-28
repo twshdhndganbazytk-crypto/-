@@ -4,12 +4,18 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.ConversationSessionEntity
+import com.example.data.local.entity.DailyReviewEntity
 import com.example.data.local.entity.GoalEntity
+import com.example.data.local.entity.GoalMilestoneEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
+import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
+import com.example.data.local.entity.UserMemoryEntity
+import com.example.data.local.entity.WeeklyReviewEntity
 import com.example.utilities.JalaliCalendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -18,16 +24,23 @@ import kotlinx.coroutines.withContext
 class PlannerRepository(private val db: AppDatabase) {
     private val categoryDao = db.categoryDao()
     private val goalDao = db.goalDao()
+    private val goalMilestoneDao = db.goalMilestoneDao()
     private val habitDao = db.habitDao()
     private val habitLogDao = db.habitLogDao()
     private val activityDao = db.activityDao()
     private val routineDao = db.routineDao()
     private val routineStepDao = db.routineStepDao()
     private val reminderDao = db.reminderDao()
+    private val sessionDao = db.conversationSessionDao()
     private val assistantDao = db.assistantMessageDao()
+    private val memoryDao = db.userMemoryDao()
+    private val dailyReviewDao = db.dailyReviewDao()
+    private val weeklyReviewDao = db.weeklyReviewDao()
+    private val idempotencyDao = db.idempotencyDao()
 
     val categories: Flow<List<CategoryEntity>> = categoryDao.observeAll()
     val goals: Flow<List<GoalEntity>> = goalDao.observeAll()
+    val goalMilestones: Flow<List<GoalMilestoneEntity>> = goalMilestoneDao.observeAll()
     val habits: Flow<List<HabitEntity>> = habitDao.observeAll()
     val habitLogs: Flow<List<HabitLogEntity>> = habitLogDao.observeAll()
     val activities: Flow<List<ActivityTaskEntity>> = activityDao.observeAll()
@@ -35,11 +48,21 @@ class PlannerRepository(private val db: AppDatabase) {
     val routineSteps: Flow<List<RoutineStepEntity>> = routineStepDao.observeAll()
     val reminders: Flow<List<ReminderEntity>> = reminderDao.observeAll()
     val assistantMessages: Flow<List<AssistantMessageEntity>> = assistantDao.observeAll()
+    val conversationSessions: Flow<List<ConversationSessionEntity>> = sessionDao.observeAll()
+    val userMemories: Flow<List<UserMemoryEntity>> = memoryDao.observeAll()
+    val dailyReviews: Flow<List<DailyReviewEntity>> = dailyReviewDao.observeAll()
+    val weeklyReviews: Flow<List<WeeklyReviewEntity>> = weeklyReviewDao.observeAll()
 
     suspend fun ensureDefaultCategories() {
         if (categoryDao.getAllOnce().isEmpty()) {
             categoryDao.insertAll(AppDatabase.defaultCategories)
         }
+    }
+
+    suspend fun ensureDefaultSession(): Long {
+        val existing = sessionDao.getAllOnce()
+        if (existing.isNotEmpty()) return existing.first().id
+        return sessionDao.insert(ConversationSessionEntity(id = 1L, title = "گفتگوی اصلی"))
     }
 
     // Categories
@@ -58,12 +81,29 @@ class PlannerRepository(private val db: AppDatabase) {
     suspend fun getGoalById(id: Long): GoalEntity? = goalDao.getByIdOnce(id)
     suspend fun getGoalsOnce(): List<GoalEntity> = goalDao.getAllOnce()
 
+    // Goal Milestones
+    suspend fun getGoalMilestonesOnce(goalId: Long): List<GoalMilestoneEntity> =
+        goalMilestoneDao.getByGoalOnce(goalId)
+
+    suspend fun saveGoalMilestone(milestone: GoalMilestoneEntity): Long =
+        goalMilestoneDao.insert(milestone)
+
+    suspend fun saveGoalMilestones(milestones: List<GoalMilestoneEntity>) =
+        goalMilestoneDao.insertAll(milestones)
+
+    suspend fun toggleGoalMilestone(milestone: GoalMilestoneEntity) {
+        goalMilestoneDao.update(milestone.copy(isCompleted = !milestone.isCompleted))
+        recalculateGoalProgressFromTasks(milestone.goalId)
+    }
+
     suspend fun recalculateGoalProgressFromTasks(goalId: Long) {
         val goal = goalDao.getByIdOnce(goalId) ?: return
         val linkedTasks = activityDao.getByGoalOnce(goalId)
-        if (linkedTasks.isNotEmpty()) {
-            val doneCount = linkedTasks.count { it.isCompleted }
-            val pct = (doneCount * 100) / linkedTasks.size
+        val milestones = goalMilestoneDao.getByGoalOnce(goalId)
+        val totalItems = linkedTasks.size + milestones.size
+        if (totalItems > 0) {
+            val doneCount = linkedTasks.count { it.isCompleted } + milestones.count { it.isCompleted }
+            val pct = (doneCount * 100) / totalItems
             val newStatus = when {
                 pct == 100 -> "COMPLETED"
                 goal.status == "COMPLETED" && pct < 100 -> "ACTIVE"
@@ -89,6 +129,11 @@ class PlannerRepository(private val db: AppDatabase) {
 
     suspend fun getHabitById(id: Long): HabitEntity? = habitDao.getByIdOnce(id)
     suspend fun getHabitsOnce(): List<HabitEntity> = habitDao.getAllOnce()
+    suspend fun getHabitLogsForHabitOnce(habitId: Long): List<HabitLogEntity> =
+        habitLogDao.getLogsForHabit(habitId)
+
+    suspend fun getHabitLogsSinceOnce(sinceEpochDay: Long): List<HabitLogEntity> =
+        habitLogDao.getLogsSince(sinceEpochDay)
 
     suspend fun toggleHabitCompletion(habitId: Long, epochDay: Long): Boolean {
         val existing = habitLogDao.getLogForDay(habitId, epochDay)
@@ -116,7 +161,6 @@ class PlannerRepository(private val db: AppDatabase) {
             cursor--
         }
 
-        // Compute best streak across sorted days
         val sorted = daySet.sorted()
         var best = 0
         var run = 0
@@ -169,6 +213,8 @@ class PlannerRepository(private val db: AppDatabase) {
     suspend fun getActivitiesForDayOnce(epochDay: Long): List<ActivityTaskEntity> =
         activityDao.getForDayOnce(epochDay)
     suspend fun getAllActivitiesOnce(): List<ActivityTaskEntity> = activityDao.getAllOnce()
+    suspend fun getActivitiesBetweenDaysOnce(startDay: Long, endDay: Long): List<ActivityTaskEntity> =
+        activityDao.getBetweenDaysOnce(startDay, endDay)
 
     // Routines
     suspend fun saveRoutine(routine: RoutineEntity): Long = routineDao.insert(routine)
@@ -221,18 +267,133 @@ class PlannerRepository(private val db: AppDatabase) {
     suspend fun getRemindersForTarget(targetType: String, targetId: Long): List<ReminderEntity> =
         reminderDao.getForTarget(targetType, targetId)
 
-    // Assistant Messages
-    suspend fun addAssistantMessage(message: AssistantMessageEntity): Long =
-        assistantDao.insert(message)
+    // Conversation Sessions & Paginated Messages
+    suspend fun createConversationSession(title: String = "گفتگوی جدید"): Long =
+        sessionDao.insert(ConversationSessionEntity(title = title))
+
+    suspend fun getConversationSessionsOnce(): List<ConversationSessionEntity> =
+        sessionDao.getAllOnce()
+
+    suspend fun touchConversationSession(sessionId: Long, possibleTitle: String? = null) {
+        val session = sessionDao.getByIdOnce(sessionId) ?: run {
+            sessionDao.insert(
+                ConversationSessionEntity(
+                    id = sessionId,
+                    title = possibleTitle?.take(36)?.ifBlank { "گفتگوی جدید" } ?: "گفتگوی جدید"
+                )
+            )
+            return
+        }
+        val updatedTitle = if (
+            (session.title == "گفتگوی جدید" || session.title == "گفتگوی اصلی") &&
+            !possibleTitle.isNullOrBlank()
+        ) {
+            possibleTitle.trim().take(36)
+        } else {
+            session.title
+        }
+        sessionDao.update(
+            session.copy(
+                title = updatedTitle,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteConversationSession(sessionId: Long) {
+        assistantDao.clearSession(sessionId)
+        sessionDao.deleteById(sessionId)
+    }
+
+    fun observeSessionMessagesWindow(sessionId: Long, limit: Int): Flow<List<AssistantMessageEntity>> =
+        assistantDao.observeWindowForSession(sessionId, limit)
+
+    fun observeSessionMessageCount(sessionId: Long): Flow<Int> =
+        assistantDao.observeCountForSession(sessionId)
+
+    suspend fun addAssistantMessage(message: AssistantMessageEntity): Long {
+        if (sessionDao.getByIdOnce(message.sessionId) == null) {
+            sessionDao.insert(ConversationSessionEntity(id = message.sessionId, title = "گفتگوی اصلی"))
+        }
+        if (message.isFromUser) {
+            touchConversationSession(message.sessionId, message.text)
+        } else {
+            touchConversationSession(message.sessionId, null)
+        }
+        return assistantDao.insert(message)
+    }
+
+    suspend fun updateAssistantMessage(message: AssistantMessageEntity) =
+        assistantDao.update(message)
+
+    suspend fun getAssistantMessageById(id: Long): AssistantMessageEntity? =
+        assistantDao.getByIdOnce(id)
+
+    suspend fun getPendingConfirmationForSession(sessionId: Long): AssistantMessageEntity? =
+        assistantDao.getPendingConfirmationForSession(sessionId)
+
+    suspend fun getRecentAssistantMessagesForSessionOnce(
+        sessionId: Long,
+        limit: Int = 10
+    ): List<AssistantMessageEntity> =
+        assistantDao.getRecentForSessionOnce(sessionId, limit).reversed()
 
     suspend fun getRecentAssistantMessagesOnce(limit: Int = 10): List<AssistantMessageEntity> =
         assistantDao.getRecentOnce(limit).reversed()
 
+    suspend fun clearSessionMessages(sessionId: Long) = assistantDao.clearSession(sessionId)
+
     suspend fun clearAssistantMessages() = assistantDao.clearAll()
+
+    // Multi-level User Memory
+    suspend fun getConsentedUserMemoriesOnce(): List<UserMemoryEntity> =
+        memoryDao.getConsentedOnce()
+
+    suspend fun getAllUserMemoriesOnce(): List<UserMemoryEntity> =
+        memoryDao.getAllOnce()
+
+    suspend fun searchUserMemoriesOnce(query: String): List<UserMemoryEntity> =
+        if (query.isBlank()) memoryDao.getAllOnce() else memoryDao.search(query.trim())
+
+    suspend fun saveUserMemory(memory: UserMemoryEntity): Long =
+        memoryDao.insert(memory)
+
+    suspend fun updateUserMemory(memory: UserMemoryEntity) =
+        memoryDao.update(memory.copy(updatedAt = System.currentTimeMillis()))
+
+    suspend fun deleteUserMemory(id: Long) =
+        memoryDao.deleteById(id)
+
+    // Daily & Weekly Reviews
+    suspend fun getDailyReviewOnce(epochDay: Long, phase: String): DailyReviewEntity? =
+        dailyReviewDao.getForDayAndPhase(epochDay, phase)
+
+    suspend fun getRecentDailyReviewsOnce(limit: Int = 14): List<DailyReviewEntity> =
+        dailyReviewDao.getRecentOnce(limit)
+
+    suspend fun saveDailyReview(review: DailyReviewEntity): Long =
+        dailyReviewDao.insert(review)
+
+    suspend fun getWeeklyReviewOnce(weekStartEpochDay: Long): WeeklyReviewEntity? =
+        weeklyReviewDao.getForWeekOnce(weekStartEpochDay)
+
+    suspend fun getRecentWeeklyReviewsOnce(limit: Int = 8): List<WeeklyReviewEntity> =
+        weeklyReviewDao.getRecentOnce(limit)
+
+    suspend fun saveWeeklyReview(review: WeeklyReviewEntity): Long =
+        weeklyReviewDao.insert(review)
+
+    // Idempotency Keys
+    suspend fun getIdempotencyRecord(key: String): IdempotencyRecordEntity? =
+        idempotencyDao.getByKey(key)
+
+    suspend fun saveIdempotencyRecord(record: IdempotencyRecordEntity) =
+        idempotencyDao.insert(record)
 
     // Reset all local data (user requested in settings)
     suspend fun clearAllLocalData() = withContext(Dispatchers.IO) {
         db.clearAllTables()
         categoryDao.insertAll(AppDatabase.defaultCategories)
+        sessionDao.insert(ConversationSessionEntity(id = 1L, title = "گفتگوی اصلی"))
     }
 }

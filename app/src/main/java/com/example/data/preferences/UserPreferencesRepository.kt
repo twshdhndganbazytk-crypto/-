@@ -15,6 +15,55 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "planyar_prefs")
 
+enum class AssistantPersonality(
+    val key: String,
+    val persianLabel: String,
+    val englishLabel: String,
+    val subtitle: String,
+    val toneInstruction: String
+) {
+    MOTIVATIONAL(
+        key = "MOTIVATIONAL",
+        persianLabel = "انگیزشی",
+        englishLabel = "Motivational",
+        subtitle = "گرم، امیدوارکننده و مشوق در پیشرفت",
+        toneInstruction = "Use an encouraging, warm, action-oriented motivational tone while preserving every real number, date, and fact strictly accurately."
+    ),
+    POETIC(
+        key = "POETIC",
+        persianLabel = "شاعرانه",
+        englishLabel = "Poetic",
+        subtitle = "لطیف، الهام‌بخش و تصویرساز",
+        toneInstruction = "Use an eloquent, gentle, mildly poetic literary tone while keeping all numbers, dates, tasks, and factual details 100% accurate and clear."
+    ),
+    HUMOROUS(
+        key = "HUMOROUS",
+        persianLabel = "شوخ‌طبع",
+        englishLabel = "Humorous",
+        subtitle = "دوستانه و با طنز سبک و دلنشین",
+        toneInstruction = "Use a light, friendly, clever conversational humor without exaggerating or changing any factual numbers, tasks, or statuses."
+    ),
+    CONCISE(
+        key = "CONCISE",
+        persianLabel = "کوتاه و دقیق",
+        englishLabel = "Concise",
+        subtitle = "مستقیم، خلاصه و بدون حاشیه",
+        toneInstruction = "Be ultra-concise, direct, structured, and crisp. Zero fluff while preserving complete factual accuracy."
+    ),
+    BOLD(
+        key = "BOLD",
+        persianLabel = "جسورانه",
+        englishLabel = "Bold",
+        subtitle = "قاطع، صریح و متمرکز بر نتیجه",
+        toneInstruction = "Use a direct, decisive, bold coaching voice that challenges procrastination directly while staying strictly truthful to real data."
+    );
+
+    companion object {
+        fun fromKey(key: String?): AssistantPersonality =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: MOTIVATIONAL
+    }
+}
+
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val coachTourDismissed: Boolean = false,
@@ -22,6 +71,7 @@ data class UserPreferences(
     val userName: String = "کاربر همراه تک1",
     val userBio: String = "برنامه‌ریزی آرام و پیوسته",
     val accentThemeKey: String = AccentThemePreset.PURPLE_PINK.key,
+    val assistantPersonalityKey: String = AssistantPersonality.MOTIVATIONAL.key,
     val notificationsEnabled: Boolean = true,
     val dailySummaryEnabled: Boolean = false,
     val dailySummaryHour: Int = 20,
@@ -41,6 +91,7 @@ class UserPreferencesRepository(private val context: Context) {
         val USER_NAME = stringPreferencesKey("user_name")
         val USER_BIO = stringPreferencesKey("user_bio")
         val ACCENT_THEME_KEY = stringPreferencesKey("accent_theme_key")
+        val ASSISTANT_PERSONALITY_KEY = stringPreferencesKey("assistant_personality_key")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val DAILY_SUMMARY_ENABLED = booleanPreferencesKey("daily_summary_enabled")
         val DAILY_SUMMARY_HOUR = intPreferencesKey("daily_summary_hour")
@@ -59,6 +110,7 @@ class UserPreferencesRepository(private val context: Context) {
             userName = prefs[Keys.USER_NAME] ?: "کاربر همراه تک1",
             userBio = prefs[Keys.USER_BIO] ?: "برنامه‌ریزی آرام و پیوسته",
             accentThemeKey = prefs[Keys.ACCENT_THEME_KEY] ?: AccentThemePreset.PURPLE_PINK.key,
+            assistantPersonalityKey = prefs[Keys.ASSISTANT_PERSONALITY_KEY] ?: AssistantPersonality.MOTIVATIONAL.key,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             dailySummaryEnabled = prefs[Keys.DAILY_SUMMARY_ENABLED] ?: false,
             dailySummaryHour = prefs[Keys.DAILY_SUMMARY_HOUR] ?: 20,
@@ -91,6 +143,11 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAccentTheme(key: String) {
         context.dataStore.edit { it[Keys.ACCENT_THEME_KEY] = key }
+    }
+
+    suspend fun setAssistantPersonality(personalityKey: String) {
+        val valid = AssistantPersonality.fromKey(personalityKey).key
+        context.dataStore.edit { it[Keys.ASSISTANT_PERSONALITY_KEY] = valid }
     }
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {

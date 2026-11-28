@@ -3,13 +3,19 @@ package com.example.presentation
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.ConversationSessionEntity
+import com.example.data.local.entity.DailyReviewEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
+import com.example.data.local.entity.UserMemoryEntity
+import com.example.data.local.entity.WeeklyReviewEntity
+import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferences
+import com.example.domain.assistant.MemorySearchHit
 import com.example.utilities.JalaliCalendar
 
 data class PlannerUiState(
@@ -26,6 +32,24 @@ data class PlannerUiState(
     val routineSteps: List<RoutineStepEntity> = emptyList(),
     val reminders: List<ReminderEntity> = emptyList(),
     val assistantMessages: List<AssistantMessageEntity> = emptyList()
+)
+
+data class AssistantUiState(
+    val sessions: List<ConversationSessionEntity> = emptyList(),
+    val activeSessionId: Long = 1L,
+    val messages: List<AssistantMessageEntity> = emptyList(),
+    val totalMessagesInSession: Int = 0,
+    val hasMoreMessages: Boolean = false,
+    val isThinking: Boolean = false,
+    val isServiceAvailable: Boolean = true,
+    val errorMessage: String? = null,
+    val lastFailedInput: String? = null,
+    val userMemories: List<UserMemoryEntity> = emptyList(),
+    val selectedPersonality: AssistantPersonality = AssistantPersonality.MOTIVATIONAL,
+    val todayMorningReview: DailyReviewEntity? = null,
+    val todayEveningReview: DailyReviewEntity? = null,
+    val latestWeeklyReview: WeeklyReviewEntity? = null,
+    val memorySearchResults: List<MemorySearchHit> = emptyList()
 )
 
 sealed interface ActionFeedback {

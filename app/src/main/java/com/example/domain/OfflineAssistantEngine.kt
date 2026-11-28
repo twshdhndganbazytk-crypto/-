@@ -28,62 +28,171 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
         return assistantMsg
     }
 
-    suspend fun generateOfflineReply(text: String): Pair<String, String?> {
-        val normalized = PersianTextUtils.toEnglishDigits(text)
+    suspend fun generateOfflineReply(
+        text: String,
+        userName: String? = null,
+        lastAssistantText: String? = null
+    ): Pair<String, String?> {
+        val trimmed = text.trim()
+        val normalized = PersianTextUtils.toEnglishDigits(trimmed)
         val today = JalaliCalendar.todayEpochDay()
 
+        // Multi-turn continuation if the previous AI turn asked for missing details
+        if (!lastAssistantText.isNullOrBlank()) {
+            when {
+                lastAssistantText.contains("عنوان هدف") &&
+                    !isGreeting(normalized) &&
+                    !isHelpQuery(normalized) &&
+                    !isCapabilityQuestion(normalized) -> {
+                    return createGoalFromCommand(trimmed, normalized, today)
+                }
+
+                lastAssistantText.contains("عنوان کار یا فعالیت") &&
+                    !isGreeting(normalized) &&
+                    !isHelpQuery(normalized) &&
+                    !isCapabilityQuestion(normalized) -> {
+                    return createTaskFromCommand(trimmed, normalized, today)
+                }
+
+                lastAssistantText.contains("نام عادت") &&
+                    !isGreeting(normalized) &&
+                    !isHelpQuery(normalized) &&
+                    !isCapabilityQuestion(normalized) -> {
+                    return createHabitFromCommand(trimmed, normalized, today)
+                }
+            }
+        }
+
         return when {
+            isGreeting(normalized) -> greetingReply(userName)
             isHelpQuery(normalized) -> helpReply()
-            isSummaryQuery(normalized) -> buildDailySummary(today)
+            isCapabilityQuestion(normalized) -> capabilityReply(normalized)
+            isSummaryQuery(normalized) -> buildDailySummary(today, normalized)
             isUnfinishedQuery(normalized) -> buildUnfinishedList(today)
-            isScheduleQuery(normalized) -> buildSuggestedSchedule(today)
+            isScheduleQuery(normalized) -> buildSuggestedSchedule(today, normalized)
             isSplitGoalQuery(normalized) -> splitGoalIntoSubtasks(normalized, today)
-            isCreateGoalCommand(normalized) -> createGoalFromCommand(text, normalized, today)
-            isCreateHabitCommand(normalized) -> createHabitFromCommand(text, normalized, today)
-            isCreateTaskCommand(normalized) -> createTaskFromCommand(text, normalized, today)
-            else -> fallbackRuleReply()
+            isCreateGoalCommand(normalized) -> createGoalFromCommand(trimmed, normalized, today)
+            isCreateHabitCommand(normalized) -> createHabitFromCommand(trimmed, normalized, today)
+            isCreateTaskCommand(normalized) -> createTaskFromCommand(trimmed, normalized, today)
+            else -> fallbackRuleReply(userName)
         }
     }
 
+    private fun isGreeting(s: String): Boolean {
+        val clean = s.replace("!", "").replace("؟", "").replace(".", "").trim()
+        return clean in setOf(
+            "سلام",
+            "سلام خوبی",
+            "سلام وقت بخیر",
+            "درود",
+            "صبح بخیر",
+            "عصر بخیر",
+            "شب بخیر",
+            "خسته نباشی",
+            "hi",
+            "hello"
+        )
+    }
+
     private fun isHelpQuery(s: String): Boolean =
-        s.contains("راهنما") || s.contains("کمک") || s.contains("چه کارهایی") || s == "سلام"
+        s.contains("راهنما") || s.contains("چه کارهایی بلدی") || s.contains("چطور کار میکنی")
+
+    private fun isCapabilityQuestion(s: String): Boolean {
+        val asksCapability = s.contains("میتونی") || s.contains("می‌تونی") ||
+            s.contains("میتوانی") || s.contains("می‌توانی") ||
+            s.contains("کمکم کن") || s.contains("کمک کن") ||
+            s.contains("چطور") || s.contains("آیا")
+        if (!asksCapability) return false
+        return s.contains("هدف") || s.contains("کار") || s.contains("فعالیت") || s.contains("عادت")
+    }
 
     private fun isSummaryQuery(s: String): Boolean =
-        (s.contains("خلاصه") || s.contains("پیشرفت") || s.contains("گزارش")) &&
+        (s.contains("خلاصه") || s.contains("پیشرفت") || s.contains("گزارش") || s.contains("عملکرد")) &&
             !s.contains("هدف جدید") && !s.contains("کار جدید")
 
     private fun isUnfinishedQuery(s: String): Boolean =
         s.contains("انجام نشده") || s.contains("باقیمانده") || s.contains("کارهای امروز") || s.contains("ناتمام")
 
     private fun isScheduleQuery(s: String): Boolean =
-        s.contains("برنامه روزانه") || s.contains("پیشنهاد برنامه") || s.contains("برنامه امروز") || s.contains("زمان‌بندی")
+        s.contains("برنامه روزانه") || s.contains("پیشنهاد برنامه") ||
+            s.contains("برنامه امروز") || s.contains("برنامه سبک") ||
+            s.contains("برنامه قابل انجام") || s.contains("برنامه هفته") ||
+            s.contains("برنامه این هفته") || s.contains("زمان‌بندی") || s.contains("بچین")
 
     private fun isSplitGoalQuery(s: String): Boolean =
         s.contains("تقسیم") || s.contains("خرد کن") || s.contains("مراحل هدف")
 
     private fun isCreateGoalCommand(s: String): Boolean =
-        s.startsWith("هدف") || s.contains("ساخت هدف") || s.contains("هدف جدید") || s.contains("ایجاد هدف")
+        s.startsWith("هدف") || s.contains("ساخت هدف") || s.contains("هدف جدید") ||
+            s.contains("ایجاد هدف") || s.contains("ثبت هدف") ||
+            (s.contains("هدف") && (s.contains("بساز") || s.contains("ثبت") || s.contains("اضافه")))
 
     private fun isCreateHabitCommand(s: String): Boolean =
-        s.startsWith("عادت") || s.contains("ساخت عادت") || s.contains("عادت جدید") || s.contains("ایجاد عادت")
+        s.startsWith("عادت") || s.contains("ساخت عادت") || s.contains("عادت جدید") ||
+            s.contains("ایجاد عادت") || s.contains("ثبت عادت") ||
+            (s.contains("عادت") && (s.contains("بساز") || s.contains("ثبت") || s.contains("اضافه")))
 
     private fun isCreateTaskCommand(s: String): Boolean =
         s.startsWith("کار") || s.startsWith("فعالیت") || s.contains("افزودن کار") ||
             s.contains("اضافه کردن کار") || s.contains("فعالیت جدید") || s.contains("کار جدید") ||
-            s.contains("ایجاد فعالیت") || s.contains("اضافه کن")
+            s.contains("ایجاد فعالیت") || s.contains("اضافه کن") || s.contains("ثبت کار")
+
+    private fun resolveDisplayName(userName: String?): String? {
+        val clean = userName?.trim().orEmpty()
+        if (clean.isBlank() || clean == "کاربر همراه تک1" || clean == "کاربر گرامی") {
+            return null
+        }
+        return clean
+    }
+
+    private fun greetingReply(userName: String?): Pair<String, String?> {
+        val name = resolveDisplayName(userName)
+        val hello = if (name != null) "سلام $name! \uD83C\uDF31" else "سلام! \uD83C\uDF31"
+        return "$hello\nدر خدمتم. می‌خواهی برای امروز برنامه‌ریزی کنیم، کاری ثبت کنیم، یا وضعیت هدف‌ها و عادت‌هایت را بررسی کنیم؟" to null
+    }
+
+    private fun capabilityReply(normalized: String): Pair<String, String?> {
+        return when {
+            normalized.contains("هدف") -> askGoalDetailsReply()
+            normalized.contains("عادت") -> askHabitDetailsReply()
+            else -> askTaskDetailsReply()
+        }
+    }
+
+    private fun askGoalDetailsReply(): Pair<String, String?> =
+        """
+        بله، حتماً. برای ثبت هدف فقط این دو مورد را بگو:
+
+        ۱. **عنوان هدف** چیست؟
+        ۲. **تاریخ پایان** هدف چه روزی است؟ (مثلاً ۲۰ آذر ۱۴۰۵ یا «سه‌شنبه آینده»)
+        """.trimIndent() to null
+
+    private fun askTaskDetailsReply(): Pair<String, String?> =
+        """
+        بله، حتماً! برای ثبت فعالیت جدید، این موارد را بگو:
+
+        ۱. **عنوان کار یا فعالیت** چیست؟
+        ۲. برای چه **روزی** و چه **ساعتی** ثبت شود؟ (مثلاً امروز ساعت ۱۸ یا فردا صبح)
+        """.trimIndent() to null
+
+    private fun askHabitDetailsReply(): Pair<String, String?> =
+        """
+        بله، با کمال میل! برای ساخت عادت جدید این دو مورد را بگو:
+
+        ۱. **نام عادت** چیست؟ (مثلاً ۲۰ دقیقه مطالعه یا نوشیدن ۸ لیوان آب)
+        ۲. **تکرار** آن چطور باشد؟ (**روزانه** یا **هفتگی**)
+        """.trimIndent() to null
 
     private fun helpReply(): Pair<String, String?> =
         """
-        سلام! من دستیار آفلاین همراه تک1 هستم و با قوانین محلی (بدون نیاز به اینترنت یا سرور) روی پایگاه‌داده گوشی شما کار می‌کنم.
-        
-        دستورهای پشتیبانی‌شده:
-        • ساخت هدف [عنوان هدف]
-        • افزودن کار [عنوان] ساعت ۱۸
-        • ساخت عادت [عنوان عادت]
-        • تقسیم آخرین هدف (یا: هدف [نام] را تقسیم کن)
-        • پیشنهاد برنامه روزانه
-        • نمایش کارهای انجام نشده امروز
-        • خلاصه پیشرفت روزانه
+        من **TAK1 GPT** هستم؛ می‌توانی هر سؤالی از من بپرسی یا مستقیم درباره برنامه‌ات دستور بدهی:
+
+        • «یک هدف جدید تا یک ماه آینده بساز»
+        • «افزودن کار مرور لغات ساعت ۱۸»
+        • «ساخت عادت مطالعه شبانه»
+        • «تقسیم آخرین هدف»
+        • «برای امروز یه برنامه سبک بچین»
+        • «یه گزارش از عملکرد این هفته‌ام بده»
         """.trimIndent() to "GUIDE"
 
     private suspend fun createGoalFromCommand(
@@ -92,25 +201,39 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
         today: Long
     ): Pair<String, String?> {
         var title = original
-            .replace(Regex("^(ساخت|ایجاد|افزودن)\\s*هدف\\s*(جدید)?[:：]?\\s*"), "")
+            .replace(Regex("^(ساخت|ایجاد|افزودن|ثبت)\\s*هدف\\s*(جدید)?[:：]?\\s*"), "")
             .replace(Regex("^هدف\\s*(جدید)?[:：]?\\s*"), "")
+            .replace(Regex("(برام|برای من|لطفا|لطفاً|میخوام|می‌خواهم|یک|یه)\\s*"), " ")
+            .replace(Regex("(ثبت کن|بساز|اضافه کن|ایجاد کن)"), " ")
             .trim()
 
         var endDay = today + 30
-        if (normalized.contains("هفته")) {
+        if (normalized.contains("دو هفته")) {
+            endDay = today + 14
+            title = title.replace(Regex("تا\\s*دو\\s*هفته\\s*(آینده|دیگه)?"), "").trim()
+        } else if (normalized.contains("هفته")) {
             endDay = today + 7
-            title = title.replace(Regex("تا\\s*یک\\s*هفته\\s*(آینده)?"), "").trim()
+            title = title.replace(Regex("تا\\s*(یک|یه)?\\s*هفته\\s*(آینده|دیگه)?"), "").trim()
         } else if (normalized.contains("ماه")) {
             endDay = today + 30
-            title = title.replace(Regex("تا\\s*یک\\s*ماه\\s*(آینده)?"), "").trim()
+            title = title.replace(Regex("تا\\s*(یک|یه)?\\s*ماه\\s*(آینده|دیگه)?"), "").trim()
         } else if (normalized.contains("روز")) {
             val match = Regex("(\\d+)\\s*روز").find(normalized)
             val days = match?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 365) ?: 14
             endDay = today + days
+            title = title.replace(Regex("تا\\s*[۰-۹0-9]+\\s*روز\\s*(آینده|دیگه)?"), "").trim()
+        } else {
+            val jalaliOffset = tryParsePersianDateOffset(normalized, today)
+            if (jalaliOffset != null) {
+                endDay = today + jalaliOffset
+                title = title.replace(Regex("تا\\s*.*$"), "").trim()
+            }
         }
 
-        if (title.isBlank()) {
-            return "لطفاً عنوان هدف را هم بنویسید؛ مثلاً: «ساخت هدف مطالعه ۱۰ کتاب تا یک ماه آینده»." to null
+        title = title.replace(Regex("^هدف\\s*"), "").trim()
+
+        if (title.isBlank() || title.length < 2) {
+            return askGoalDetailsReply()
         }
 
         val goalId = repository.saveGoal(
@@ -123,7 +246,7 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
             )
         )
         val endLabel = JalaliCalendar.epochDayToJalali(endDay).formatShort(true)
-        return "هدف «$title» در پایگاه‌داده محلی ثبت شد (شناسه ${PersianTextUtils.formatInt(goalId.toInt())}، پایان: $endLabel). می‌توانید از من بگویید «هدف را تقسیم کن» تا کارهای کوچک آن را بسازم." to "GOAL_CREATED"
+        return "هدف **«$title»** با موفقیت ثبت شد (شناسه ${PersianTextUtils.formatInt(goalId.toInt())}، تاریخ پایان: $endLabel).\nاگر بخواهی می‌توانم همین هدف را به کارهای کوچک و قابل انجام تقسیم کنم." to "GOAL_CREATED"
     }
 
     private suspend fun createHabitFromCommand(
@@ -132,12 +255,15 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
         today: Long
     ): Pair<String, String?> {
         val title = original
-            .replace(Regex("^(ساخت|ایجاد|افزودن)\\s*عادت\\s*(جدید)?[:：]?\\s*"), "")
+            .replace(Regex("^(ساخت|ایجاد|افزودن|ثبت)\\s*عادت\\s*(جدید)?[:：]?\\s*"), "")
             .replace(Regex("^عادت\\s*(جدید)?[:：]?\\s*"), "")
+            .replace(Regex("(کمکم کن|یه|یک|برام|بسازم|بساز|ثبت کن)"), " ")
+            .replace("جدید", "")
+            .replace(Regex("\\s+"), " ")
             .trim()
 
-        if (title.isBlank()) {
-            return "لطفاً نام عادت را بنویسید؛ مثلاً: «ساخت عادت نوشیدن ۸ لیوان آب»." to null
+        if (title.isBlank() || title.length < 2) {
+            return askHabitDetailsReply()
         }
 
         val freq = if (normalized.contains("هفتگی")) "WEEKLY" else "DAILY"
@@ -150,7 +276,8 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
                 status = "ACTIVE"
             )
         )
-        return "عادت فعال «$title» با موفقیت ساخته و در بخش عادت‌ها ذخیره شد." to "HABIT_CREATED"
+        val freqLabel = if (freq == "WEEKLY") "هفتگی" else "روزانه"
+        return "عادت $freqLabel **«$title»** با موفقیت ساخته و در بخش عادت‌ها ذخیره شد." to "HABIT_CREATED"
     }
 
     private suspend fun createTaskFromCommand(
@@ -180,18 +307,23 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
         }
 
         val title = original
-            .replace(Regex("^(افزودن|اضافه کردن|ایجاد|ساخت)\\s*(کار|فعالیت)\\s*(جدید)?[:：]?\\s*"), "")
+            .replace(Regex("^(افزودن|اضافه کردن|ایجاد|ساخت|ثبت)\\s*(کار|فعالیت)\\s*(جدید)?[:：]?\\s*"), "")
             .replace(Regex("^(کار|فعالیت)\\s*(جدید)?[:：]?\\s*"), "")
             .replace(Regex("ساعت\\s*[۰-۹0-9]{1,2}(?:[:：][۰-۹0-9]{1,2})?"), "")
+            .replace("به برنامه‌م", "")
+            .replace("به برنامه‌ام", "")
             .replace("برای فردا", "")
             .replace("برای امروز", "")
             .replace("فردا", "")
             .replace("امروز", "")
             .replace("اضافه کن", "")
+            .replace("ثبت کن", "")
+            .replace(Regex("^(یه|یک)\\s*(کار|فعالیت)\\s*(جدید)?"), "")
+            .replace(Regex("\\s+"), " ")
             .trim()
 
-        if (title.isBlank()) {
-            return "لطفاً عنوان فعالیت را بنویسید؛ مثلاً: «افزودن کار مرور جزوه ساعت ۱۷»." to null
+        if (title.isBlank() || title.length < 2) {
+            return askTaskDetailsReply()
         }
 
         repository.saveActivity(
@@ -203,13 +335,13 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
             )
         )
         val timeText = startMinutes?.let { " در ساعت ${PersianTextUtils.formatTimeFromMinutes(it)}" } ?: ""
-        return "فعالیت «$title» برای $dateLabel$timeText ثبت و در برنامه روزانه ذخیره شد." to "TASK_CREATED"
+        return "فعالیت **«$title»** برای $dateLabel$timeText با موفقیت در برنامه ثبت شد." to "TASK_CREATED"
     }
 
     private suspend fun splitGoalIntoSubtasks(normalized: String, today: Long): Pair<String, String?> {
         val goals = repository.getGoalsOnce().filter { it.status != "ARCHIVED" }
         if (goals.isEmpty()) {
-            return "هنوز هدفی ثبت نشده است. ابتدا یک هدف بسازید (مثلاً: «ساخت هدف یادگیری کاتلین»)." to null
+            return "هنوز هدفی ثبت نشده است. اگر عنوان هدف و تاریخ پایانش را بگویی، اول برایت ثبتش می‌کنم و بعد به کارهای کوچک تقسیمش می‌کنیم." to null
         }
 
         val targetGoal = goals.firstOrNull { g ->
@@ -236,7 +368,7 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
             )
         }
 
-        return "هدف «${targetGoal.title}» به ۴ فعالیت مرحله‌ای در روزهای آینده تقسیم و به هدف متصل شد:\n" +
+        return "هدف **«${targetGoal.title}»** به ۴ فعالیت مرحله‌ای در روزهای آینده تقسیم و به هدف متصل شد:\n" +
             subtasks.mapIndexed { i, t -> "${PersianTextUtils.formatInt(i + 1)}. $t" }.joinToString("\n") to "GOAL_SPLIT"
     }
 
@@ -253,25 +385,51 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
             lines.joinToString("\n") to "UNFINISHED"
     }
 
-    private suspend fun buildSuggestedSchedule(today: Long): Pair<String, String?> {
+    private suspend fun buildSuggestedSchedule(today: Long, normalized: String): Pair<String, String?> {
+        val isWeekly = normalized.contains("هفته")
         val tasks = repository.getActivitiesForDayOnce(today).filter { !it.isCompleted }
             .sortedWith(compareByDescending<ActivityTaskEntity> { it.priority }.thenBy { it.startTimeMinutes ?: Int.MAX_VALUE })
         val habits = repository.getHabitsOnce().filter { it.status == "ACTIVE" }
         val routines = repository.getRoutinesOnce().filter { it.isActive }
 
         if (tasks.isEmpty() && habits.isEmpty() && routines.isEmpty()) {
-            return "برای پیشنهاد برنامه، ابتدا چند فعالیت، عادت یا روتین ثبت کنید یا از من بخواهید برایتان بسازم." to null
+            return if (isWeekly) {
+                """
+                برای چیدن یک برنامه هفتگی سبک و قابل انجام، پیشنهاد می‌کنم این ساختار ساده را دنبال کنیم:
+
+                • **شنبه تا دوشنبه:** تمرکز روی ۱ تا ۲ کار اصلی و مهم (حداکثر ۹۰ دقیقه تمرکز عمیق)
+                • **سه‌شنبه و چهارشنبه:** پیگیری عادت‌های روزانه و کارهای نیمه‌تمام
+                • **پنج‌شنبه و جمعه:** مرور عملکرد هفته و استراحت ذهن
+
+                اگر دوست داری کار یا هدف خاصی را به این هفته اضافه کنی، عنوانش را بگو تا در تقویمت ثبت کنم.
+                """.trimIndent() to "SCHEDULE"
+            } else {
+                """
+                برای امروز هنوز کاری ثبت نشده، اما یک برنامه سبک و قابل انجام می‌تواند این‌طور باشد:
+
+                • **صبح:** انتخاب ۱ اولویت مهم روز (۲۰ تا ۳۰ دقیقه شروع بدون حواس‌پرتی)
+                • **بعدازظهر:** انجام یک کار سبک یا مرور کارهای شخصی
+                • **شب:** ۱۵ دقیقه جمع‌بندی و آماده‌سازی برای فردا
+
+                اگر می‌خواهی یکی از این کارها را الان ثبت کنم، فقط عنوان و ساعتش را بگو!
+                """.trimIndent() to "SCHEDULE"
+            }
         }
 
-        val sb = StringBuilder("پیشنهاد برنامه هوشمند امروز (${JalaliCalendar.formatEpochDayWithWeekday(today)}):\n\n")
+        val header = if (isWeekly) {
+            "پیشنهاد برنامه قابل انجام برای این هفته (شروع از ${JalaliCalendar.formatEpochDayWithWeekday(today)}):"
+        } else {
+            "پیشنهاد برنامه هوشمند امروز (${JalaliCalendar.formatEpochDayWithWeekday(today)}):"
+        }
+        val sb = StringBuilder("$header\n\n")
         if (routines.isNotEmpty()) {
-            sb.append("• روتین‌ها:\n")
+            sb.append("• **روتین‌ها:**\n")
             routines.forEach {
                 sb.append("  - ${PersianTextUtils.formatTime(it.executionHour, it.executionMinute)}: ${it.title}\n")
             }
         }
         if (tasks.isNotEmpty()) {
-            sb.append("• اولویت‌بندی فعالیت‌ها:\n")
+            sb.append("• **اولویت‌بندی فعالیت‌ها:**\n")
             var fallbackHour = 9
             tasks.forEach { t ->
                 val timeLabel = t.startTimeMinutes?.let {
@@ -286,7 +444,7 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
             }
         }
         if (habits.isNotEmpty()) {
-            sb.append("• عادت‌های امروز:\n")
+            sb.append("• **عادت‌های فعال:**\n")
             habits.forEach { h ->
                 sb.append("  - ${h.title} (زنجیره فعلی: ${PersianTextUtils.formatInt(h.currentStreak)} روز)\n")
             }
@@ -294,31 +452,65 @@ class OfflineAssistantEngine(private val repository: PlannerRepository) {
         return sb.toString().trim() to "SCHEDULE"
     }
 
-    private suspend fun buildDailySummary(today: Long): Pair<String, String?> {
-        val todayTasks = repository.getActivitiesForDayOnce(today)
-        val doneTasks = todayTasks.count { it.isCompleted }
+    private suspend fun buildDailySummary(today: Long, normalized: String): Pair<String, String?> {
+        val isWeekly = normalized.contains("هفته")
+        val allActivities = repository.getAllActivitiesOnce()
+        val todayTasks = allActivities.filter { it.dateEpochDay == today }
+        val doneToday = todayTasks.count { it.isCompleted }
+        val weekTasks = allActivities.filter { it.dateEpochDay in (today - 6)..today }
+        val doneWeek = weekTasks.count { it.isCompleted }
         val activeGoals = repository.getGoalsOnce().count { it.status == "ACTIVE" }
         val completedGoals = repository.getGoalsOnce().count { it.status == "COMPLETED" }
         val activeHabits = repository.getHabitsOnce().count { it.status == "ACTIVE" }
 
-        val rate = if (todayTasks.isEmpty()) 0 else (doneTasks * 100) / todayTasks.size
-        return """
-            خلاصه پیشرفت امروز (${JalaliCalendar.epochDayToJalali(today).formatFull(true)}):
-            • فعالیت‌های امروز: ${PersianTextUtils.formatInt(doneTasks)} از ${PersianTextUtils.formatInt(todayTasks.size)} انجام شده (${PersianTextUtils.formatInt(rate)}٪)
+        val rate = if (isWeekly) {
+            if (weekTasks.isEmpty()) 0 else (doneWeek * 100) / weekTasks.size
+        } else {
+            if (todayTasks.isEmpty()) 0 else (doneToday * 100) / todayTasks.size
+        }
+
+        return if (isWeekly) {
+            """
+            **گزارش عملکرد این هفته** (تا ${JalaliCalendar.epochDayToJalali(today).formatFull(true)}):
+            • فعالیت‌های ۷ روز اخیر: ${PersianTextUtils.formatInt(doneWeek)} از ${PersianTextUtils.formatInt(weekTasks.size)} انجام شده (${PersianTextUtils.formatInt(rate)}٪)
             • عادت‌های فعال: ${PersianTextUtils.formatInt(activeHabits)} مورد
             • هدف‌های فعال: ${PersianTextUtils.formatInt(activeGoals)} مورد | تکمیل‌شده: ${PersianTextUtils.formatInt(completedGoals)} مورد
-        """.trimIndent() to "SUMMARY"
+            """.trimIndent() to "SUMMARY"
+        } else {
+            """
+            **خلاصه پیشرفت امروز** (${JalaliCalendar.epochDayToJalali(today).formatFull(true)}):
+            • فعالیت‌های امروز: ${PersianTextUtils.formatInt(doneToday)} از ${PersianTextUtils.formatInt(todayTasks.size)} انجام شده (${PersianTextUtils.formatInt(rate)}٪)
+            • عادت‌های فعال: ${PersianTextUtils.formatInt(activeHabits)} مورد
+            • هدف‌های فعال: ${PersianTextUtils.formatInt(activeGoals)} مورد | تکمیل‌شده: ${PersianTextUtils.formatInt(completedGoals)} مورد
+            """.trimIndent() to "SUMMARY"
+        }
     }
 
-    private fun fallbackRuleReply(): Pair<String, String?> =
-        """
-        این دستیار به‌صورت آفلاین و مبتنی بر قوانین محلی کار می‌کند و به مدل ابری متصل نیست.
-        برای اجرای خودکار دستور در پایگاه‌داده از عبارت‌های زیر استفاده کنید:
-        • «ساخت هدف یادگیری زبان تا یک ماه آینده»
-        • «افزودن کار تمرین روزانه ساعت ۱۸»
-        • «ساخت عادت مطالعه شبانه»
-        • «تقسیم آخرین هدف»
-        • «پیشنهاد برنامه روزانه»
-        • «خلاصه پیشرفت»
-        """.trimIndent() to null
+    private fun tryParsePersianDateOffset(normalized: String, today: Long): Long? {
+        val months = mapOf(
+            "فروردین" to 1, "اردیبهشت" to 2, "خرداد" to 3,
+            "تیر" to 4, "مرداد" to 5, "شهریور" to 6,
+            "مهر" to 7, "آبان" to 8, "آذر" to 9,
+            "دی" to 10, "بهمن" to 11, "اسفند" to 12
+        )
+        val match = Regex("(\\d{1,2})\\s+(فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند)(?:\\s+(\\d{4}))?").find(normalized)
+        if (match != null) {
+            val day = match.groupValues[1].toIntOrNull()?.coerceIn(1, 31) ?: return null
+            val month = months[match.groupValues[2]] ?: return null
+            val todayJalali = JalaliCalendar.epochDayToJalali(today)
+            val year = match.groupValues[3].toIntOrNull() ?: if (month < todayJalali.month) todayJalali.year + 1 else todayJalali.year
+            val targetCal = java.util.Calendar.getInstance()
+            val (gy, gm, gd) = JalaliCalendar.jalaliToGregorian(year, month, day.coerceAtMost(JalaliCalendar.daysInJalaliMonth(year, month)))
+            targetCal.set(gy, gm - 1, gd, 0, 0, 0)
+            val targetEpoch = JalaliCalendar.calendarToEpochDay(targetCal)
+            return (targetEpoch - today).coerceAtLeast(1L)
+        }
+        return null
+    }
+
+    private fun fallbackRuleReply(userName: String?): Pair<String, String?> {
+        val name = resolveDisplayName(userName)
+        val prefix = if (name != null) "$name عزیز، " else ""
+        return "${prefix}متوجه منظورت شدم، اما برای پاسخ دقیق‌تر اگر سؤال مشخصی داری بگو یا اگر می‌خواهی **هدف، کار، یا عادت** جدیدی در برنامه‌ات ثبت کنم، عنوانش را بنویس تا سریع انجام دهم." to null
+    }
 }

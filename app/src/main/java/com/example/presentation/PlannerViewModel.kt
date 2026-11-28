@@ -6,17 +6,26 @@ import androidx.lifecycle.viewModelScope
 import com.example.PlanYarApplication
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.DailyReviewEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
+import com.example.data.local.entity.UserMemoryEntity
+import com.example.data.local.entity.WeeklyReviewEntity
+import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
-import com.example.domain.assistant.GPTResponseEngine
+import com.example.domain.assistant.ConversationEngine
+import com.example.domain.assistant.MemorySearchHit
+import com.example.domain.assistant.ReviewEnergyLevel
+import com.example.domain.assistant.ReviewObstacle
 import com.example.notifications.ReminderScheduler
 import com.example.utilities.JalaliCalendar
+import com.example.utilities.ServiceAvailabilityProvider
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -26,18 +35,29 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlannerViewModel(
     private val repository: PlannerRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val reminderScheduler: ReminderScheduler,
-    private val assistantEngine: GPTResponseEngine
+    private val conversationEngine: ConversationEngine,
+    private val availabilityProvider: ServiceAvailabilityProvider
 ) : ViewModel() {
 
     private val selectedEpochDayFlow = MutableStateFlow(JalaliCalendar.todayEpochDay())
     private val _isAssistantThinking = MutableStateFlow(false)
+    private val _activeSessionId = MutableStateFlow(1L)
+    private val _assistantPageLimit = MutableStateFlow(20)
+    private val _assistantError = MutableStateFlow<String?>(null)
+    private val _lastFailedInput = MutableStateFlow<String?>(null)
+    private val _lastFailedIdempotencyKey = MutableStateFlow<String?>(null)
+    private val _memorySearchResults = MutableStateFlow<List<MemorySearchHit>>(emptyList())
 
     private val _feedback = MutableSharedFlow<ActionFeedback>()
     val feedback: SharedFlow<ActionFeedback> = _feedback.asSharedFlow()
@@ -58,8 +78,80 @@ class PlannerViewModel(
                 reminderScheduler.scheduleReviewReminder(remaining)
                 preferencesRepository.setReviewReminderScheduled(true)
             }
+
+            // Restore most recent active conversation session on app reopen
+            val sessions = repository.getConversationSessionsOnce()
+            if (sessions.isNotEmpty()) {
+                _activeSessionId.value = sessions.first().id
+            } else {
+                _activeSessionId.value = repository.ensureDefaultSession()
+            }
         }
     }
+
+    private val activeSessionMessagesFlow = combine(_activeSessionId, _assistantPageLimit) { sId, limit ->
+        sId to limit
+    }.flatMapLatest { (sId, limit) ->
+        repository.observeSessionMessagesWindow(sId, limit)
+    }
+
+    private val activeSessionCountFlow = _activeSessionId.flatMapLatest { sId ->
+        repository.observeSessionMessageCount(sId)
+    }
+
+    val assistantUiState: StateFlow<AssistantUiState> = combine(
+        repository.conversationSessions,
+        _activeSessionId,
+        activeSessionMessagesFlow,
+        activeSessionCountFlow,
+        _isAssistantThinking,
+        availabilityProvider.isAvailable,
+        _assistantError,
+        _lastFailedInput,
+        repository.userMemories,
+        preferencesRepository.preferencesFlow,
+        repository.dailyReviews,
+        repository.weeklyReviews,
+        _memorySearchResults
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val sessions = values[0] as List<com.example.data.local.entity.ConversationSessionEntity>
+        val activeId = values[1] as Long
+        val msgs = values[2] as List<com.example.data.local.entity.AssistantMessageEntity>
+        val totalCount = values[3] as Int
+        val thinking = values[4] as Boolean
+        val available = values[5] as Boolean
+        val errorMsg = values[6] as String?
+        val failedInput = values[7] as String?
+        val memories = values[8] as List<UserMemoryEntity>
+        val prefs = values[9] as com.example.data.preferences.UserPreferences
+        val dailyReviews = values[10] as List<DailyReviewEntity>
+        val weeklyReviews = values[11] as List<WeeklyReviewEntity>
+        val searchHits = values[12] as List<MemorySearchHit>
+
+        val today = JalaliCalendar.todayEpochDay()
+        AssistantUiState(
+            sessions = sessions,
+            activeSessionId = activeId,
+            messages = msgs,
+            totalMessagesInSession = totalCount,
+            hasMoreMessages = totalCount > msgs.size,
+            isThinking = thinking,
+            isServiceAvailable = available,
+            errorMessage = errorMsg,
+            lastFailedInput = failedInput,
+            userMemories = memories,
+            selectedPersonality = AssistantPersonality.fromKey(prefs.assistantPersonalityKey),
+            todayMorningReview = dailyReviews.firstOrNull { it.epochDay == today && it.reviewPhase == "MORNING" },
+            todayEveningReview = dailyReviews.firstOrNull { it.epochDay == today && it.reviewPhase == "EVENING" },
+            latestWeeklyReview = weeklyReviews.firstOrNull(),
+            memorySearchResults = searchHits
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AssistantUiState()
+    )
 
     fun setShowReviewDialog(show: Boolean) {
         _showReviewDialog.value = show
@@ -147,7 +239,7 @@ class PlannerViewModel(
         }
     }
 
-    // Profile & Theme & Settings
+    // Profile & Theme & Personality & Settings
     fun updateProfile(name: String, bio: String) {
         viewModelScope.launch {
             preferencesRepository.updateProfile(name, bio)
@@ -158,6 +250,14 @@ class PlannerViewModel(
     fun selectAccentTheme(key: String) {
         viewModelScope.launch {
             preferencesRepository.setAccentTheme(key)
+        }
+    }
+
+    fun setAssistantPersonality(personalityKey: String) {
+        viewModelScope.launch {
+            val p = AssistantPersonality.fromKey(personalityKey)
+            preferencesRepository.setAssistantPersonality(p.key)
+            _feedback.emit(ActionFeedback.Success("شخصیت دستیار به «${p.persianLabel}» تغییر کرد."))
         }
     }
 
@@ -644,30 +744,269 @@ class PlannerViewModel(
         }
     }
 
-    // Smart Assistant with Gemini & App Access
-    fun sendAssistantMessage(input: String) {
+    // Smart Assistant with 12-Engine Conversation Architecture & Idempotency
+    fun sendAssistantMessage(input: String, explicitIdempotencyKey: String? = null) {
         val trimmed = input.trim()
         if (trimmed.isBlank()) return
+        val key = explicitIdempotencyKey ?: UUID.randomUUID().toString()
         viewModelScope.launch {
             _isAssistantThinking.value = true
+            _assistantError.value = null
+            _lastFailedInput.value = null
+            _lastFailedIdempotencyKey.value = null
             try {
-                val userName = uiState.value.preferences.userName.takeIf { it.isNotBlank() }
-                assistantEngine.process(trimmed, userName)
+                val prefs = uiState.value.preferences
+                val userName = prefs.userName.takeIf { it.isNotBlank() }
+                val personality = AssistantPersonality.fromKey(prefs.assistantPersonalityKey)
+                val reply = conversationEngine.processMessage(
+                    userMessage = trimmed,
+                    userName = userName,
+                    sessionId = _activeSessionId.value,
+                    personality = personality,
+                    idempotencyKey = key
+                )
+                if (reply.isError) {
+                    _assistantError.value = reply.text
+                    _lastFailedInput.value = trimmed
+                    _lastFailedIdempotencyKey.value = key
+                }
+            } catch (e: Exception) {
+                _assistantError.value = "خطا در برقراری ارتباط با دستیار: ${e.localizedMessage ?: "نامشخص"}"
+                _lastFailedInput.value = trimmed
+                _lastFailedIdempotencyKey.value = key
             } finally {
                 _isAssistantThinking.value = false
             }
         }
     }
 
-    fun clearAssistantHistory() {
+    fun retryLastAssistantMessage() {
+        val last = _lastFailedInput.value ?: return
+        val key = _lastFailedIdempotencyKey.value
+        _assistantError.value = null
+        sendAssistantMessage(last, explicitIdempotencyKey = key)
+    }
+
+    fun dismissAssistantError() {
+        _assistantError.value = null
+    }
+
+    fun refreshAiAvailability() {
+        availabilityProvider.refresh()
+    }
+
+    fun confirmAssistantAction(messageId: Long, approved: Boolean) {
         viewModelScope.launch {
-            repository.clearAssistantMessages()
+            _isAssistantThinking.value = true
+            try {
+                conversationEngine.resolvePendingConfirmation(
+                    messageId = messageId,
+                    approved = approved,
+                    sessionId = _activeSessionId.value,
+                    recordUserReply = true
+                )
+            } finally {
+                _isAssistantThinking.value = false
+            }
         }
+    }
+
+    // Interactive Morning, Evening & Weekly Reviews
+    fun submitMorningCheckpoint(
+        availableMinutes: Int,
+        energy: ReviewEnergyLevel,
+        obstacle: ReviewObstacle?,
+        note: String
+    ) {
+        viewModelScope.launch {
+            _isAssistantThinking.value = true
+            try {
+                val params = JSONObject().apply {
+                    put("availableMinutes", availableMinutes.coerceIn(30, 720))
+                    put("energyLevel", energy.key)
+                    if (obstacle != null) put("mainObstacle", obstacle.key)
+                    if (note.isNotBlank()) put("note", note.trim())
+                }
+                val res = conversationEngine.dailyReviewEngine.runMorningCheckpoint(
+                    params = params,
+                    userMessage = "مرور صبحگاهی",
+                    idempotencyKey = "morning_${JalaliCalendar.todayEpochDay()}_${availableMinutes}_${energy.key}"
+                )
+                val styled = conversationEngine.responseGenerator.applyDeterministicPersonalityTone(
+                    coreSummary = res.summaryText,
+                    personality = assistantUiState.value.selectedPersonality,
+                    hasPendingConfirmation = res.pendingConfirmationType != null
+                )
+                conversationEngine.memoryManager.saveAssistantTurn(
+                    sessionId = _activeSessionId.value,
+                    userMessage = "ثبت چک‌پوینت صبحگاهی (${energy.persianLabel})",
+                    answer = styled,
+                    actionTag = res.takeIf { it.executed }?.actionTag,
+                    pendingActionType = res.pendingConfirmationType,
+                    pendingActionPayload = res.pendingConfirmationPayload,
+                    pendingActionStatus = if (res.pendingConfirmationType != null) "PENDING" else null
+                )
+                _feedback.emit(ActionFeedback.Success("چک‌پوینت صبحگاهی ذخیره شد."))
+            } finally {
+                _isAssistantThinking.value = false
+            }
+        }
+    }
+
+    fun submitEveningReview(
+        energy: ReviewEnergyLevel,
+        obstacle: ReviewObstacle,
+        note: String
+    ) {
+        viewModelScope.launch {
+            _isAssistantThinking.value = true
+            try {
+                val today = JalaliCalendar.todayEpochDay()
+                val res = conversationEngine.dailyReviewEngine.submitEveningReview(
+                    energyLevel = energy,
+                    mainObstacle = obstacle,
+                    note = note,
+                    epochDay = today,
+                    idempotencyKey = "evening_${today}_${energy.key}_${obstacle.key}_${note.hashCode()}"
+                )
+                val styled = conversationEngine.responseGenerator.applyDeterministicPersonalityTone(
+                    coreSummary = res.summaryText,
+                    personality = assistantUiState.value.selectedPersonality,
+                    hasPendingConfirmation = res.pendingConfirmationType != null
+                )
+                conversationEngine.memoryManager.saveAssistantTurn(
+                    sessionId = _activeSessionId.value,
+                    userMessage = "ثبت مرور پایان روز (انرژی: ${energy.persianLabel}، مانع: ${obstacle.persianLabel})",
+                    answer = styled,
+                    actionTag = res.takeIf { it.executed }?.actionTag,
+                    pendingActionType = res.pendingConfirmationType,
+                    pendingActionPayload = res.pendingConfirmationPayload,
+                    pendingActionStatus = if (res.pendingConfirmationType != null) "PENDING" else null
+                )
+                _feedback.emit(ActionFeedback.Success("مرور پایان روز ثبت شد."))
+            } finally {
+                _isAssistantThinking.value = false
+            }
+        }
+    }
+
+    fun generateWeeklyReview() {
+        viewModelScope.launch {
+            _isAssistantThinking.value = true
+            try {
+                val res = conversationEngine.weeklyReviewEngine.generateWeeklyReview(
+                    idempotencyKey = "weekly_${JalaliCalendar.todayEpochDay()}_${System.currentTimeMillis() / 5000L}"
+                )
+                val styled = conversationEngine.responseGenerator.applyDeterministicPersonalityTone(
+                    coreSummary = res.summaryText,
+                    personality = assistantUiState.value.selectedPersonality,
+                    hasPendingConfirmation = res.pendingConfirmationType != null
+                )
+                conversationEngine.memoryManager.saveAssistantTurn(
+                    sessionId = _activeSessionId.value,
+                    userMessage = "مرور جامع هفتگی و برنامه هفته آینده",
+                    answer = styled,
+                    actionTag = res.takeIf { it.executed }?.actionTag,
+                    pendingActionType = res.pendingConfirmationType,
+                    pendingActionPayload = res.pendingConfirmationPayload,
+                    pendingActionStatus = if (res.pendingConfirmationType != null) "PENDING" else null
+                )
+                _feedback.emit(ActionFeedback.Success("گزارش هفتگی تحلیل و ثبت شد."))
+            } finally {
+                _isAssistantThinking.value = false
+            }
+        }
+    }
+
+    fun startNewAssistantSession() {
+        viewModelScope.launch {
+            val newId = conversationEngine.memoryManager.createNewSession("گفتگوی جدید")
+            _activeSessionId.value = newId
+            _assistantPageLimit.value = 20
+            _assistantError.value = null
+            _lastFailedInput.value = null
+            _lastFailedIdempotencyKey.value = null
+        }
+    }
+
+    fun selectAssistantSession(sessionId: Long) {
+        _activeSessionId.value = sessionId
+        _assistantPageLimit.value = 20
+        _assistantError.value = null
+    }
+
+    fun deleteAssistantSession(sessionId: Long) {
+        viewModelScope.launch {
+            conversationEngine.memoryManager.deleteSession(sessionId)
+            val remaining = repository.getConversationSessionsOnce()
+            if (remaining.isEmpty()) {
+                _activeSessionId.value = repository.ensureDefaultSession()
+            } else if (_activeSessionId.value == sessionId) {
+                _activeSessionId.value = remaining.first().id
+            }
+            _assistantPageLimit.value = 20
+        }
+    }
+
+    fun loadOlderAssistantMessages() {
+        _assistantPageLimit.value += 20
+    }
+
+    fun searchMemories(query: String) {
+        viewModelScope.launch {
+            if (query.isBlank()) {
+                _memorySearchResults.value = emptyList()
+            } else {
+                _memorySearchResults.value = conversationEngine.memoryManager.searchAllMemoryLevels(
+                    query = query,
+                    sessionId = _activeSessionId.value
+                )
+            }
+        }
+    }
+
+    fun saveUserMemory(level: String, content: String) {
+        val trimmed = content.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            if (conversationEngine.memoryManager.containsSensitivePersonalData(trimmed)) {
+                _feedback.emit(ActionFeedback.Error("اطلاعات حساس بانکی یا رمز عبور قابل ذخیره در حافظه نیست."))
+                return@launch
+            }
+            conversationEngine.memoryManager.saveMemoryWithConsent(level, trimmed, consentGranted = true)
+            _feedback.emit(ActionFeedback.Success("مورد در حافظه دستیار ذخیره شد."))
+        }
+    }
+
+    fun updateUserMemory(memory: UserMemoryEntity) {
+        if (memory.content.isBlank()) return
+        viewModelScope.launch {
+            if (conversationEngine.memoryManager.containsSensitivePersonalData(memory.content)) {
+                _feedback.emit(ActionFeedback.Error("اطلاعات حساس قابل ذخیره نیست."))
+                return@launch
+            }
+            conversationEngine.memoryManager.updateMemory(memory)
+            _feedback.emit(ActionFeedback.Success("حافظه ویرایش شد."))
+        }
+    }
+
+    fun deleteUserMemory(id: Long) {
+        viewModelScope.launch {
+            conversationEngine.memoryManager.deleteMemory(id)
+            _feedback.emit(ActionFeedback.Success("مورد از حافظه حذف شد."))
+        }
+    }
+
+    fun clearAssistantHistory() {
+        startNewAssistantSession()
     }
 
     fun clearAllLocalData() {
         viewModelScope.launch {
             repository.clearAllLocalData()
+            _activeSessionId.value = repository.ensureDefaultSession()
+            _assistantPageLimit.value = 20
+            _memorySearchResults.value = emptyList()
             _feedback.emit(ActionFeedback.Success("تمامی داده‌های محلی پاکسازی شدند."))
         }
     }
@@ -681,7 +1020,8 @@ class PlannerViewModel(
                         repository = app.repository,
                         preferencesRepository = app.preferencesRepository,
                         reminderScheduler = app.reminderScheduler,
-                        assistantEngine = app.assistantEngine
+                        conversationEngine = app.conversationEngine,
+                        availabilityProvider = app.networkMonitor
                     ) as T
                 }
             }

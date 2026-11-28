@@ -9,12 +9,18 @@ import androidx.room.Update
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.ConversationSessionEntity
+import com.example.data.local.entity.DailyReviewEntity
 import com.example.data.local.entity.GoalEntity
+import com.example.data.local.entity.GoalMilestoneEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
+import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
+import com.example.data.local.entity.UserMemoryEntity
+import com.example.data.local.entity.WeeklyReviewEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -91,6 +97,9 @@ interface HabitLogDao {
     @Query("SELECT * FROM habit_logs WHERE habitId = :habitId ORDER BY epochDay DESC")
     suspend fun getLogsForHabit(habitId: Long): List<HabitLogEntity>
 
+    @Query("SELECT * FROM habit_logs WHERE epochDay >= :sinceEpochDay ORDER BY epochDay DESC")
+    suspend fun getLogsSince(sinceEpochDay: Long): List<HabitLogEntity>
+
     @Query("SELECT * FROM habit_logs WHERE habitId = :habitId AND epochDay = :epochDay LIMIT 1")
     suspend fun getLogForDay(habitId: Long, epochDay: Long): HabitLogEntity?
 
@@ -120,6 +129,9 @@ interface ActivityDao {
 
     @Query("SELECT * FROM activities WHERE isArchived = 0 ORDER BY dateEpochDay ASC, startTimeMinutes ASC")
     suspend fun getAllOnce(): List<ActivityTaskEntity>
+
+    @Query("SELECT * FROM activities WHERE isArchived = 0 AND dateEpochDay BETWEEN :startDay AND :endDay ORDER BY dateEpochDay ASC, startTimeMinutes ASC")
+    suspend fun getBetweenDaysOnce(startDay: Long, endDay: Long): List<ActivityTaskEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(activity: ActivityTaskEntity): Long
@@ -192,16 +204,157 @@ interface ReminderDao {
 }
 
 @Dao
+interface ConversationSessionDao {
+    @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC, id DESC")
+    fun observeAll(): Flow<List<ConversationSessionEntity>>
+
+    @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC, id DESC")
+    suspend fun getAllOnce(): List<ConversationSessionEntity>
+
+    @Query("SELECT * FROM conversation_sessions WHERE id = :id")
+    suspend fun getByIdOnce(id: Long): ConversationSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(session: ConversationSessionEntity): Long
+
+    @Update
+    suspend fun update(session: ConversationSessionEntity)
+
+    @Query("DELETE FROM conversation_sessions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
 interface AssistantMessageDao {
     @Query("SELECT * FROM assistant_messages ORDER BY timestamp ASC, id ASC")
     fun observeAll(): Flow<List<AssistantMessageEntity>>
 
+    @Query(
+        """
+        SELECT * FROM (
+            SELECT * FROM assistant_messages
+            WHERE sessionId = :sessionId
+            ORDER BY timestamp DESC, id DESC
+            LIMIT :limit
+        ) ORDER BY timestamp ASC, id ASC
+        """
+    )
+    fun observeWindowForSession(sessionId: Long, limit: Int): Flow<List<AssistantMessageEntity>>
+
+    @Query("SELECT COUNT(*) FROM assistant_messages WHERE sessionId = :sessionId")
+    fun observeCountForSession(sessionId: Long): Flow<Int>
+
+    @Query("SELECT * FROM assistant_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    suspend fun getRecentForSessionOnce(sessionId: Long, limit: Int): List<AssistantMessageEntity>
+
     @Query("SELECT * FROM assistant_messages ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getRecentOnce(limit: Int): List<AssistantMessageEntity>
+
+    @Query("SELECT * FROM assistant_messages WHERE sessionId = :sessionId AND pendingActionStatus = 'PENDING' ORDER BY timestamp DESC, id DESC LIMIT 1")
+    suspend fun getPendingConfirmationForSession(sessionId: Long): AssistantMessageEntity?
+
+    @Query("SELECT * FROM assistant_messages WHERE id = :id")
+    suspend fun getByIdOnce(id: Long): AssistantMessageEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: AssistantMessageEntity): Long
 
+    @Update
+    suspend fun update(message: AssistantMessageEntity)
+
+    @Query("DELETE FROM assistant_messages WHERE sessionId = :sessionId")
+    suspend fun clearSession(sessionId: Long)
+
     @Query("DELETE FROM assistant_messages")
     suspend fun clearAll()
+}
+
+@Dao
+interface UserMemoryDao {
+    @Query("SELECT * FROM user_memories ORDER BY updatedAt DESC, id DESC")
+    fun observeAll(): Flow<List<UserMemoryEntity>>
+
+    @Query("SELECT * FROM user_memories WHERE consentGranted = 1 ORDER BY updatedAt DESC, id DESC")
+    suspend fun getConsentedOnce(): List<UserMemoryEntity>
+
+    @Query("SELECT * FROM user_memories ORDER BY updatedAt DESC, id DESC")
+    suspend fun getAllOnce(): List<UserMemoryEntity>
+
+    @Query("SELECT * FROM user_memories WHERE content LIKE '%' || :query || '%' OR level LIKE '%' || :query || '%' ORDER BY updatedAt DESC")
+    suspend fun search(query: String): List<UserMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(memory: UserMemoryEntity): Long
+
+    @Update
+    suspend fun update(memory: UserMemoryEntity)
+
+    @Query("DELETE FROM user_memories WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface GoalMilestoneDao {
+    @Query("SELECT * FROM goal_milestones ORDER BY orderIndex ASC, id ASC")
+    fun observeAll(): Flow<List<GoalMilestoneEntity>>
+
+    @Query("SELECT * FROM goal_milestones WHERE goalId = :goalId ORDER BY orderIndex ASC, id ASC")
+    suspend fun getByGoalOnce(goalId: Long): List<GoalMilestoneEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(milestone: GoalMilestoneEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(milestones: List<GoalMilestoneEntity>)
+
+    @Update
+    suspend fun update(milestone: GoalMilestoneEntity)
+
+    @Query("DELETE FROM goal_milestones WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface DailyReviewDao {
+    @Query("SELECT * FROM daily_reviews ORDER BY epochDay DESC, createdAt DESC")
+    fun observeAll(): Flow<List<DailyReviewEntity>>
+
+    @Query("SELECT * FROM daily_reviews WHERE epochDay = :epochDay AND reviewPhase = :phase LIMIT 1")
+    suspend fun getForDayAndPhase(epochDay: Long, phase: String): DailyReviewEntity?
+
+    @Query("SELECT * FROM daily_reviews ORDER BY epochDay DESC LIMIT :limit")
+    suspend fun getRecentOnce(limit: Int = 14): List<DailyReviewEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(review: DailyReviewEntity): Long
+
+    @Update
+    suspend fun update(review: DailyReviewEntity)
+}
+
+@Dao
+interface WeeklyReviewDao {
+    @Query("SELECT * FROM weekly_reviews ORDER BY weekStartEpochDay DESC")
+    fun observeAll(): Flow<List<WeeklyReviewEntity>>
+
+    @Query("SELECT * FROM weekly_reviews WHERE weekStartEpochDay = :weekStartEpochDay LIMIT 1")
+    suspend fun getForWeekOnce(weekStartEpochDay: Long): WeeklyReviewEntity?
+
+    @Query("SELECT * FROM weekly_reviews ORDER BY weekStartEpochDay DESC LIMIT :limit")
+    suspend fun getRecentOnce(limit: Int = 8): List<WeeklyReviewEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(review: WeeklyReviewEntity): Long
+}
+
+@Dao
+interface IdempotencyDao {
+    @Query("SELECT * FROM idempotency_records WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun getByKey(key: String): IdempotencyRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(record: IdempotencyRecordEntity): Long
+
+    @Query("DELETE FROM idempotency_records WHERE createdAt < :cutoffMs")
+    suspend fun pruneOlderThan(cutoffMs: Long)
 }

@@ -5,12 +5,19 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -24,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
@@ -75,6 +83,8 @@ fun PlanYarApp(
 
     var currentTab by remember { mutableStateOf(MainTab.TODAY) }
     var showQuickCreateSheet by remember { mutableStateOf(false) }
+    var showAssistantSheet by remember { mutableStateOf(false) }
+    var isAssistantExpanded by remember { mutableStateOf(false) }
     var activeToast by remember { mutableStateOf<ActionFeedback?>(null) }
     var pendingGoalIdForActivity by remember { mutableStateOf<Long?>(null) }
 
@@ -120,6 +130,7 @@ fun PlanYarApp(
     }
 
     val showReview by viewModel.showReviewDialog.collectAsStateWithLifecycle()
+    val assistantState by viewModel.assistantUiState.collectAsStateWithLifecycle()
 
     if (state.isLoading) {
         Box(modifier = Modifier.fillMaxSize().background(DarkBackground))
@@ -160,7 +171,8 @@ fun PlanYarApp(
                             },
                             onOpenAssistant = {
                                 scope.launch { drawerState.close() }
-                                navController.navigate(Routes.ASSISTANT)
+                                isAssistantExpanded = false
+                                showAssistantSheet = true
                             },
                             onOpenStats = {
                                 scope.launch { drawerState.close() }
@@ -200,7 +212,10 @@ fun PlanYarApp(
                                 currentTab = currentTab,
                                 usePersianDigits = state.preferences.usePersianDigits,
                                 onSelectTab = { currentTab = it },
-                                onAssistantClick = { navController.navigate(Routes.ASSISTANT) }
+                                onAssistantClick = {
+                                    isAssistantExpanded = false
+                                    showAssistantSheet = true
+                                }
                             )
                         }
                     ) { innerPadding ->
@@ -435,10 +450,40 @@ fun PlanYarApp(
 
             composable(Routes.ASSISTANT) {
                 AssistantScreen(
-                    messages = state.assistantMessages,
-                    isThinking = state.isAssistantThinking,
+                    messages = assistantState.messages,
+                    isThinking = assistantState.isThinking,
+                    userName = state.preferences.userName,
+                    goals = state.goals,
+                    todayTasks = state.activities.filter { !it.isArchived && it.dateEpochDay == state.selectedEpochDay },
+                    habits = state.habits,
+                    sessions = assistantState.sessions,
+                    activeSessionId = assistantState.activeSessionId,
+                    hasMoreMessages = assistantState.hasMoreMessages,
+                    isServiceAvailable = assistantState.isServiceAvailable,
+                    errorMessage = assistantState.errorMessage,
+                    canRetry = assistantState.lastFailedInput != null,
+                    userMemories = assistantState.userMemories,
+                    selectedPersonality = assistantState.selectedPersonality,
+                    todayMorningReview = assistantState.todayMorningReview,
+                    todayEveningReview = assistantState.todayEveningReview,
+                    latestWeeklyReview = assistantState.latestWeeklyReview,
+                    memorySearchResults = assistantState.memorySearchResults,
                     onSendMessage = { viewModel.sendAssistantMessage(it) },
-                    onClearHistory = { viewModel.clearAssistantHistory() },
+                    onClearHistory = { viewModel.startNewAssistantSession() },
+                    onLoadOlderMessages = { viewModel.loadOlderAssistantMessages() },
+                    onRetryLastMessage = { viewModel.retryLastAssistantMessage() },
+                    onRefreshAvailability = { viewModel.refreshAiAvailability() },
+                    onConfirmAction = { id, ok -> viewModel.confirmAssistantAction(id, ok) },
+                    onSelectSession = { viewModel.selectAssistantSession(it) },
+                    onDeleteSession = { viewModel.deleteAssistantSession(it) },
+                    onSelectPersonality = { viewModel.setAssistantPersonality(it) },
+                    onSearchMemories = { viewModel.searchMemories(it) },
+                    onSaveMemory = { lvl, content -> viewModel.saveUserMemory(lvl, content) },
+                    onUpdateMemory = { viewModel.updateUserMemory(it) },
+                    onDeleteMemory = { viewModel.deleteUserMemory(it) },
+                    onSubmitMorningReview = { mins, en, obs, note -> viewModel.submitMorningCheckpoint(mins, en, obs, note) },
+                    onSubmitEveningReview = { en, obs, note -> viewModel.submitEveningReview(en, obs, note) },
+                    onGenerateWeeklyReview = { viewModel.generateWeeklyReview() },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -466,6 +511,7 @@ fun PlanYarApp(
                     onSetNotifications = { viewModel.setNotificationsEnabled(it) },
                     onSetDailySummary = { en, h, m -> viewModel.setDailySummaryReminder(en, h, m) },
                     onSetPersianDigits = { viewModel.setUsePersianDigits(it) },
+                    onSelectAssistantPersonality = { viewModel.setAssistantPersonality(it) },
                     onTestNotification = { viewModel.sendTestNotification() },
                     onResetCoachTour = {
                         viewModel.resetCoachTour()
@@ -517,6 +563,89 @@ fun PlanYarApp(
                 },
                 onDismiss = { showQuickCreateSheet = false }
             )
+        }
+
+        // Expandable AI Assistant Sheet Overlay over dimmed main screen (matches screenshots)
+        val sheetTopOffset by animateDpAsState(
+            targetValue = if (isAssistantExpanded) 0.dp else 72.dp,
+            label = "assistantSheetTop"
+        )
+        AnimatedVisibility(
+            visible = showAssistantSheet,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.54f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (!isAssistantExpanded) {
+                            showAssistantSheet = false
+                        }
+                    }
+            ) {
+                AnimatedVisibility(
+                    visible = showAssistantSheet,
+                    enter = slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = slideOutVertically(targetOffsetY = { it }),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isAssistantExpanded) Modifier else Modifier.statusBarsPadding())
+                        .padding(top = sheetTopOffset)
+                ) {
+                    AssistantScreen(
+                        messages = assistantState.messages,
+                        isThinking = assistantState.isThinking,
+                        userName = state.preferences.userName,
+                        goals = state.goals,
+                        todayTasks = state.activities.filter { !it.isArchived && it.dateEpochDay == state.selectedEpochDay },
+                        habits = state.habits,
+                        sessions = assistantState.sessions,
+                        activeSessionId = assistantState.activeSessionId,
+                        hasMoreMessages = assistantState.hasMoreMessages,
+                        isServiceAvailable = assistantState.isServiceAvailable,
+                        errorMessage = assistantState.errorMessage,
+                        canRetry = assistantState.lastFailedInput != null,
+                        userMemories = assistantState.userMemories,
+                        selectedPersonality = assistantState.selectedPersonality,
+                        todayMorningReview = assistantState.todayMorningReview,
+                        todayEveningReview = assistantState.todayEveningReview,
+                        latestWeeklyReview = assistantState.latestWeeklyReview,
+                        memorySearchResults = assistantState.memorySearchResults,
+                        isSheetMode = true,
+                        isExpanded = isAssistantExpanded,
+                        onToggleExpand = { isAssistantExpanded = !isAssistantExpanded },
+                        onSendMessage = { viewModel.sendAssistantMessage(it) },
+                        onClearHistory = { viewModel.startNewAssistantSession() },
+                        onLoadOlderMessages = { viewModel.loadOlderAssistantMessages() },
+                        onRetryLastMessage = { viewModel.retryLastAssistantMessage() },
+                        onRefreshAvailability = { viewModel.refreshAiAvailability() },
+                        onConfirmAction = { id, ok -> viewModel.confirmAssistantAction(id, ok) },
+                        onSelectSession = { viewModel.selectAssistantSession(it) },
+                        onDeleteSession = { viewModel.deleteAssistantSession(it) },
+                        onSelectPersonality = { viewModel.setAssistantPersonality(it) },
+                        onSearchMemories = { viewModel.searchMemories(it) },
+                        onSaveMemory = { lvl, content -> viewModel.saveUserMemory(lvl, content) },
+                        onUpdateMemory = { viewModel.updateUserMemory(it) },
+                        onDeleteMemory = { viewModel.deleteUserMemory(it) },
+                        onSubmitMorningReview = { mins, en, obs, note -> viewModel.submitMorningCheckpoint(mins, en, obs, note) },
+                        onSubmitEveningReview = { en, obs, note -> viewModel.submitEveningReview(en, obs, note) },
+                        onGenerateWeeklyReview = { viewModel.generateWeeklyReview() },
+                        onBack = {
+                            if (isAssistantExpanded) {
+                                isAssistantExpanded = false
+                            } else {
+                                showAssistantSheet = false
+                            }
+                        }
+                    )
+                }
+            }
         }
 
         // Floating feedback toast matching reference screenshot

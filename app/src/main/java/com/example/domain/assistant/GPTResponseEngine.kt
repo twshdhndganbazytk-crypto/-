@@ -10,7 +10,6 @@ class GPTResponseEngine(
 
     suspend fun process(userMessage: String, userName: String? = null): AssistantMessageEntity {
         val cleanInput = userMessage.trim()
-        // Show user's message immediately in chat history while pipeline runs
         memory.recordUserMessageIfPending(cleanInput)
 
         // 1. دریافت و تحلیل پیام

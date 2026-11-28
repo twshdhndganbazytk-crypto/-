@@ -58,6 +58,7 @@ import com.example.components.GradientAddFab
 import com.example.components.PersianTimePickerDialog
 import com.example.components.SubScreenTopBar
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferences
 import com.example.ui.theme.AccentThemePreset
 import com.example.ui.theme.DangerRed
@@ -304,6 +305,7 @@ fun SettingsScreen(
     onSetNotifications: (Boolean) -> Unit,
     onSetDailySummary: (Boolean, Int, Int) -> Unit,
     onSetPersianDigits: (Boolean) -> Unit,
+    onSelectAssistantPersonality: (String) -> Unit = {},
     onTestNotification: () -> Unit,
     onResetCoachTour: () -> Unit,
     onReopenOnboarding: () -> Unit,
@@ -401,6 +403,40 @@ fun SettingsScreen(
                                 Icon(Icons.Filled.Add, contentDescription = null, tint = accent.primary)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("مرور دوباره صفحات معرفی اولیه", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val activePersonality = AssistantPersonality.fromKey(preferences.assistantPersonalityKey)
+                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("شخصیت دستیار هوشمند", style = MaterialTheme.typography.titleMedium, color = accent.primary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "لحن پاسخ‌گویی دستیار را انتخاب کنید (بدون تغییر در دقت داده‌های واقعی):",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        AssistantPersonality.entries.forEach { preset ->
+                            val selected = preset == activePersonality
+                            Surface(
+                                onClick = { onSelectAssistantPersonality(preset.key) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) accent.pillBg else DarkSurfaceElevated,
+                                border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, accent.primary) else null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${preset.persianLabel} (${preset.englishLabel})", color = TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(preset.subtitle, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (selected) {
+                                        Icon(Icons.Filled.Check, contentDescription = "فعال", tint = accent.primary)
+                                    }
+                                }
                             }
                         }
                     }

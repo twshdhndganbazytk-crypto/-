@@ -150,11 +150,111 @@ data class ReminderEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "assistant_messages")
+@Entity(tableName = "conversation_sessions")
+data class ConversationSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String = "گفتگوی جدید",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "assistant_messages",
+    indices = [Index("sessionId"), Index("timestamp")]
+)
 data class AssistantMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long = 1L,
     val text: String,
     val isFromUser: Boolean,
     val actionTag: String? = null,
+    val isError: Boolean = false,
+    val pendingActionType: String? = null,
+    val pendingActionPayload: String? = null,
+    val pendingActionStatus: String? = null, // PENDING, CONFIRMED, CANCELLED
     val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "user_memories",
+    indices = [Index("level")]
+)
+data class UserMemoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val level: String, // PROFILE, PREFERENCE, CONSTRAINT, GOAL_NOTE, PATTERN
+    val content: String,
+    val consentGranted: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "goal_milestones",
+    foreignKeys = [
+        ForeignKey(
+            entity = GoalEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["goalId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("goalId")]
+)
+data class GoalMilestoneEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val goalId: Long,
+    val title: String,
+    val isCompleted: Boolean = false,
+    val orderIndex: Int = 0,
+    val targetEpochDay: Long? = null,
+    val linkedActivityId: Long? = null
+)
+
+@Entity(
+    tableName = "daily_reviews",
+    indices = [Index(value = ["epochDay", "reviewPhase"], unique = true)]
+)
+data class DailyReviewEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val epochDay: Long,
+    val reviewPhase: String, // MORNING, EVENING
+    val energyLevel: String, // LOW, MEDIUM, HIGH
+    val mainObstacle: String? = null, // TIME, ENERGY, UNEXPECTED, UNCLEAR
+    val availableMinutes: Int? = null,
+    val userNote: String = "",
+    val completedCount: Int = 0,
+    val missedCount: Int = 0,
+    val unreportedCount: Int = 0,
+    val summaryText: String,
+    val idempotencyKey: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "weekly_reviews",
+    indices = [Index(value = ["weekStartEpochDay"], unique = true)]
+)
+data class WeeklyReviewEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val weekStartEpochDay: Long,
+    val weekEndEpochDay: Long,
+    val totalTasks: Int,
+    val completedTasks: Int,
+    val missedTasks: Int,
+    val habitConsistencyPercent: Int,
+    val topObstacle: String? = null,
+    val trendSummary: String = "",
+    val reportText: String,
+    val idempotencyKey: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "idempotency_records")
+data class IdempotencyRecordEntity(
+    @PrimaryKey val idempotencyKey: String,
+    val operationType: String,
+    val resultTag: String? = null,
+    val resultMessage: String,
+    val createdEntityId: Long? = null,
+    val createdAt: Long = System.currentTimeMillis()
 )
