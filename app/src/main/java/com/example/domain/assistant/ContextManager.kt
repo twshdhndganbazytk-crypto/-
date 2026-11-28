@@ -6,7 +6,8 @@ import com.example.utilities.PersianTextUtils
 
 class ContextManager(
     private val repository: PlannerRepository,
-    private val memoryManager: MemoryManager
+    private val memoryManager: MemoryManager,
+    private val conversationMemory: ConversationMemory? = null
 ) {
 
     suspend fun buildContext(
@@ -133,17 +134,31 @@ class ContextManager(
             $reviewsBlock
         """.trimIndent()
 
+        // Strictly isolated to `sessionId` (never reads messages or memory from other conversations)
         val recentMessages = memoryManager.getRecentMessages(sessionId, 12)
             .filterNot { it.isFromUser && it.text == userMessage.trim() }
             .takeLast(10)
 
+        val memSnapshot = conversationMemory?.getSnapshot(sessionId)
+        val recentIds = recentMessages.map { it.id }.toSet()
+        val relevantPast = conversationMemory?.retrieveRelevantPastMessages(
+            conversationId = sessionId,
+            query = userMessage,
+            excludeIds = recentIds,
+            limit = 4
+        ).orEmpty()
+
         return MemoryContext(
-            userName = userName,
+            userName = memSnapshot?.facts?.get("user_name") ?: userName,
             todayJalali = todayJalali,
             recentConversation = recentMessages,
             appSnapshotSummary = snapshot,
             consentedMemories = consentedMemories,
-            sessionId = sessionId
+            sessionId = sessionId,
+            conversationSummary = memSnapshot?.rollingSummary.orEmpty(),
+            conversationFacts = memSnapshot?.facts.orEmpty(),
+            activeTopic = memSnapshot?.activeTopic.orEmpty(),
+            relevantPastMessages = relevantPast
         )
     }
 }

@@ -18,7 +18,10 @@ import com.example.data.local.entity.WeeklyReviewEntity
 import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
+import com.example.domain.assistant.AiAvailabilitySnapshot
+import com.example.domain.assistant.AssistantSystemStatus
 import com.example.domain.assistant.ConversationEngine
+import com.example.domain.assistant.ConversationManager
 import com.example.domain.assistant.MemorySearchHit
 import com.example.domain.assistant.ReviewEnergyLevel
 import com.example.domain.assistant.ReviewObstacle
@@ -47,16 +50,19 @@ class PlannerViewModel(
     private val preferencesRepository: UserPreferencesRepository,
     private val reminderScheduler: ReminderScheduler,
     private val conversationEngine: ConversationEngine,
-    private val availabilityProvider: ServiceAvailabilityProvider
+    private val availabilityProvider: ServiceAvailabilityProvider,
+    private val conversationManager: ConversationManager? = null
 ) : ViewModel() {
 
+    private val pageSize = 20
     private val selectedEpochDayFlow = MutableStateFlow(JalaliCalendar.todayEpochDay())
     private val _isAssistantThinking = MutableStateFlow(false)
+    private val _isFetchingHistory = MutableStateFlow(false)
     private val _activeSessionId = MutableStateFlow(1L)
-    private val _assistantPageLimit = MutableStateFlow(20)
+    private val _currentPageNumber = MutableStateFlow(0)
     private val _assistantError = MutableStateFlow<String?>(null)
     private val _lastFailedInput = MutableStateFlow<String?>(null)
-    private val _lastFailedIdempotencyKey = MutableStateFlow<String?>(null)
+    private val _lastFailedClientMessageId = MutableStateFlow<String?>(null)
     private val _memorySearchResults = MutableStateFlow<List<MemorySearchHit>>(emptyList())
 
     private val _feedback = MutableSharedFlow<ActionFeedback>()
@@ -80,31 +86,57 @@ class PlannerViewModel(
             }
 
             // Restore most recent active conversation session on app reopen
-            val sessions = repository.getConversationSessionsOnce()
+            val sessions = conversationManager?.listConversations() ?: repository.getConversationSessionsOnce()
             if (sessions.isNotEmpty()) {
                 _activeSessionId.value = sessions.first().id
             } else {
-                _activeSessionId.value = repository.ensureDefaultSession()
+                _activeSessionId.value = conversationManager?.ensureDefaultConversation()
+                    ?: repository.ensureDefaultSession()
             }
+            conversationManager?.refreshAvailability()
         }
     }
 
-    private val activeSessionMessagesFlow = combine(_activeSessionId, _assistantPageLimit) { sId, limit ->
-        sId to limit
+    private val activeSessionMessagesFlow = combine(_activeSessionId, _currentPageNumber) { sId, page ->
+        sId to ((page + 1) * pageSize)
     }.flatMapLatest { (sId, limit) ->
-        repository.observeSessionMessagesWindow(sId, limit)
+        conversationManager?.observeMessagesWindow(sId, limit)
+            ?: repository.observeSessionMessagesWindow(sId, limit)
     }
 
     private val activeSessionCountFlow = _activeSessionId.flatMapLatest { sId ->
-        repository.observeSessionMessageCount(sId)
+        conversationManager?.observeMessageCount(sId)
+            ?: repository.observeSessionMessageCount(sId)
     }
 
+    private val managerStatusFlow: StateFlow<AssistantSystemStatus> =
+        conversationManager?.systemStatus ?: MutableStateFlow(AssistantSystemStatus.IDLE)
+
+    private val availabilitySnapshotFlow: StateFlow<AiAvailabilitySnapshot> =
+        conversationManager?.availabilityState ?: MutableStateFlow(
+            AiAvailabilitySnapshot(
+                status = if (availabilityProvider.isAvailable.value) {
+                    com.example.domain.assistant.AiAvailabilityStatus.AVAILABLE
+                } else {
+                    com.example.domain.assistant.AiAvailabilityStatus.OFFLINE
+                },
+                isAvailable = availabilityProvider.isAvailable.value
+            )
+        )
+
+    private val sessionsFlow =
+        conversationManager?.observeConversations() ?: repository.conversationSessions
+
     val assistantUiState: StateFlow<AssistantUiState> = combine(
-        repository.conversationSessions,
+        sessionsFlow,
         _activeSessionId,
         activeSessionMessagesFlow,
         activeSessionCountFlow,
+        _currentPageNumber,
         _isAssistantThinking,
+        _isFetchingHistory,
+        managerStatusFlow,
+        availabilitySnapshotFlow,
         availabilityProvider.isAvailable,
         _assistantError,
         _lastFailedInput,
@@ -119,15 +151,29 @@ class PlannerViewModel(
         val activeId = values[1] as Long
         val msgs = values[2] as List<com.example.data.local.entity.AssistantMessageEntity>
         val totalCount = values[3] as Int
-        val thinking = values[4] as Boolean
-        val available = values[5] as Boolean
-        val errorMsg = values[6] as String?
-        val failedInput = values[7] as String?
-        val memories = values[8] as List<UserMemoryEntity>
-        val prefs = values[9] as com.example.data.preferences.UserPreferences
-        val dailyReviews = values[10] as List<DailyReviewEntity>
-        val weeklyReviews = values[11] as List<WeeklyReviewEntity>
-        val searchHits = values[12] as List<MemorySearchHit>
+        val pageNum = values[4] as Int
+        val thinking = values[5] as Boolean
+        val fetching = values[6] as Boolean
+        val mgrStatus = values[7] as AssistantSystemStatus
+        val availSnap = values[8] as AiAvailabilitySnapshot
+        val netAvailable = values[9] as Boolean
+        val errorMsg = values[10] as String?
+        val failedInput = values[11] as String?
+        val memories = values[12] as List<UserMemoryEntity>
+        val prefs = values[13] as com.example.data.preferences.UserPreferences
+        val dailyReviews = values[14] as List<DailyReviewEntity>
+        val weeklyReviews = values[15] as List<WeeklyReviewEntity>
+        val searchHits = values[16] as List<MemorySearchHit>
+
+        val effectiveAvailable = if (conversationManager != null) availSnap.isAvailable else netAvailable
+        val effectiveStatus = when {
+            fetching -> AssistantSystemStatus.FETCHING
+            thinking -> mgrStatus.takeIf { it == AssistantSystemStatus.FETCHING || it == AssistantSystemStatus.LOADING }
+                ?: AssistantSystemStatus.LOADING
+            !effectiveAvailable -> AssistantSystemStatus.UNAVAILABLE
+            errorMsg != null -> AssistantSystemStatus.ERROR
+            else -> mgrStatus
+        }
 
         val today = JalaliCalendar.todayEpochDay()
         AssistantUiState(
@@ -135,9 +181,16 @@ class PlannerViewModel(
             activeSessionId = activeId,
             messages = msgs,
             totalMessagesInSession = totalCount,
+            currentPageNumber = pageNum,
+            pageSize = pageSize,
             hasMoreMessages = totalCount > msgs.size,
+            systemStatus = effectiveStatus,
             isThinking = thinking,
-            isServiceAvailable = available,
+            isFetchingHistory = fetching,
+            availabilityStatus = availSnap.status,
+            isServiceAvailable = effectiveAvailable,
+            availabilityMessage = availSnap.reasonMessage,
+            canSendMessage = !thinking && effectiveAvailable,
             errorMessage = errorMsg,
             lastFailedInput = failedInput,
             userMemories = memories,
@@ -744,36 +797,47 @@ class PlannerViewModel(
         }
     }
 
-    // Smart Assistant with 12-Engine Conversation Architecture & Idempotency
-    fun sendAssistantMessage(input: String, explicitIdempotencyKey: String? = null) {
+    // Smart Assistant with 10-Component Plan Melan Architecture & Idempotency
+    fun sendAssistantMessage(input: String, explicitClientMessageId: String? = null) {
         val trimmed = input.trim()
         if (trimmed.isBlank()) return
-        val key = explicitIdempotencyKey ?: UUID.randomUUID().toString()
+        val clientMessageId = explicitClientMessageId ?: UUID.randomUUID().toString()
         viewModelScope.launch {
             _isAssistantThinking.value = true
             _assistantError.value = null
             _lastFailedInput.value = null
-            _lastFailedIdempotencyKey.value = null
+            _lastFailedClientMessageId.value = null
             try {
                 val prefs = uiState.value.preferences
                 val userName = prefs.userName.takeIf { it.isNotBlank() }
                 val personality = AssistantPersonality.fromKey(prefs.assistantPersonalityKey)
-                val reply = conversationEngine.processMessage(
-                    userMessage = trimmed,
-                    userName = userName,
-                    sessionId = _activeSessionId.value,
-                    personality = personality,
-                    idempotencyKey = key
-                )
+                val reply = if (conversationManager != null) {
+                    conversationManager.sendMessage(
+                        conversationId = _activeSessionId.value,
+                        userMessage = trimmed,
+                        userName = userName,
+                        personality = personality,
+                        clientMessageId = clientMessageId,
+                        allowOfflineTools = false
+                    )
+                } else {
+                    conversationEngine.processMessage(
+                        userMessage = trimmed,
+                        userName = userName,
+                        sessionId = _activeSessionId.value,
+                        personality = personality,
+                        idempotencyKey = clientMessageId
+                    )
+                }
                 if (reply.isError) {
                     _assistantError.value = reply.text
                     _lastFailedInput.value = trimmed
-                    _lastFailedIdempotencyKey.value = key
+                    _lastFailedClientMessageId.value = clientMessageId
                 }
             } catch (e: Exception) {
                 _assistantError.value = "خطا در برقراری ارتباط با دستیار: ${e.localizedMessage ?: "نامشخص"}"
                 _lastFailedInput.value = trimmed
-                _lastFailedIdempotencyKey.value = key
+                _lastFailedClientMessageId.value = clientMessageId
             } finally {
                 _isAssistantThinking.value = false
             }
@@ -782,9 +846,10 @@ class PlannerViewModel(
 
     fun retryLastAssistantMessage() {
         val last = _lastFailedInput.value ?: return
-        val key = _lastFailedIdempotencyKey.value
+        val key = _lastFailedClientMessageId.value
         _assistantError.value = null
-        sendAssistantMessage(last, explicitIdempotencyKey = key)
+        conversationManager?.refreshAvailability()
+        sendAssistantMessage(last, explicitClientMessageId = key)
     }
 
     fun dismissAssistantError() {
@@ -793,18 +858,28 @@ class PlannerViewModel(
 
     fun refreshAiAvailability() {
         availabilityProvider.refresh()
+        conversationManager?.refreshAvailability()
     }
 
     fun confirmAssistantAction(messageId: Long, approved: Boolean) {
         viewModelScope.launch {
             _isAssistantThinking.value = true
             try {
-                conversationEngine.resolvePendingConfirmation(
-                    messageId = messageId,
-                    approved = approved,
-                    sessionId = _activeSessionId.value,
-                    recordUserReply = true
-                )
+                if (conversationManager != null) {
+                    conversationManager.resolvePendingConfirmation(
+                        conversationId = _activeSessionId.value,
+                        messageId = messageId,
+                        approved = approved,
+                        recordUserReply = true
+                    )
+                } else {
+                    conversationEngine.resolvePendingConfirmation(
+                        messageId = messageId,
+                        approved = approved,
+                        sessionId = _activeSessionId.value,
+                        recordUserReply = true
+                    )
+                }
             } finally {
                 _isAssistantThinking.value = false
             }
@@ -920,36 +995,74 @@ class PlannerViewModel(
 
     fun startNewAssistantSession() {
         viewModelScope.launch {
-            val newId = conversationEngine.memoryManager.createNewSession("گفتگوی جدید")
+            val newId = conversationManager?.createConversation("گفتگوی جدید")
+                ?: conversationEngine.memoryManager.createNewSession("گفتگوی جدید")
             _activeSessionId.value = newId
-            _assistantPageLimit.value = 20
+            _currentPageNumber.value = 0
             _assistantError.value = null
             _lastFailedInput.value = null
-            _lastFailedIdempotencyKey.value = null
+            _lastFailedClientMessageId.value = null
         }
     }
 
     fun selectAssistantSession(sessionId: Long) {
-        _activeSessionId.value = sessionId
-        _assistantPageLimit.value = 20
-        _assistantError.value = null
+        viewModelScope.launch {
+            conversationManager?.continueConversation(sessionId)
+            _activeSessionId.value = sessionId
+            _currentPageNumber.value = 0
+            _assistantError.value = null
+            _lastFailedInput.value = null
+            _lastFailedClientMessageId.value = null
+        }
+    }
+
+    fun renameAssistantSession(sessionId: Long, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            val renamed = conversationManager?.renameConversation(sessionId, clean)
+                ?: conversationEngine.memoryManager.renameSession(sessionId, clean)
+            if (renamed) {
+                _feedback.emit(ActionFeedback.Success("عنوان گفتگو تغییر کرد."))
+            }
+        }
     }
 
     fun deleteAssistantSession(sessionId: Long) {
         viewModelScope.launch {
-            conversationEngine.memoryManager.deleteSession(sessionId)
-            val remaining = repository.getConversationSessionsOnce()
+            if (conversationManager != null) {
+                conversationManager.deleteConversation(sessionId)
+            } else {
+                conversationEngine.memoryManager.deleteSession(sessionId)
+            }
+            val remaining = conversationManager?.listConversations() ?: repository.getConversationSessionsOnce()
             if (remaining.isEmpty()) {
-                _activeSessionId.value = repository.ensureDefaultSession()
+                _activeSessionId.value = conversationManager?.ensureDefaultConversation()
+                    ?: repository.ensureDefaultSession()
             } else if (_activeSessionId.value == sessionId) {
                 _activeSessionId.value = remaining.first().id
             }
-            _assistantPageLimit.value = 20
+            _currentPageNumber.value = 0
         }
     }
 
     fun loadOlderAssistantMessages() {
-        _assistantPageLimit.value += 20
+        val nextPage = _currentPageNumber.value + 1
+        viewModelScope.launch {
+            _isFetchingHistory.value = true
+            try {
+                if (conversationManager != null) {
+                    conversationManager.loadHistoryPage(
+                        conversationId = _activeSessionId.value,
+                        pageNumber = nextPage,
+                        pageSize = pageSize
+                    )
+                }
+                _currentPageNumber.value = nextPage
+            } finally {
+                _isFetchingHistory.value = false
+            }
+        }
     }
 
     fun searchMemories(query: String) {
@@ -1004,8 +1117,9 @@ class PlannerViewModel(
     fun clearAllLocalData() {
         viewModelScope.launch {
             repository.clearAllLocalData()
-            _activeSessionId.value = repository.ensureDefaultSession()
-            _assistantPageLimit.value = 20
+            _activeSessionId.value = conversationManager?.ensureDefaultConversation()
+                ?: repository.ensureDefaultSession()
+            _currentPageNumber.value = 0
             _memorySearchResults.value = emptyList()
             _feedback.emit(ActionFeedback.Success("تمامی داده‌های محلی پاکسازی شدند."))
         }
@@ -1021,7 +1135,8 @@ class PlannerViewModel(
                         preferencesRepository = app.preferencesRepository,
                         reminderScheduler = app.reminderScheduler,
                         conversationEngine = app.conversationEngine,
-                        availabilityProvider = app.networkMonitor
+                        availabilityProvider = app.networkMonitor,
+                        conversationManager = app.conversationManager
                     ) as T
                 }
             }

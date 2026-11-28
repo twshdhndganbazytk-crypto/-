@@ -9,6 +9,7 @@ import androidx.room.Update
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.ConversationMemoryEntity
 import com.example.data.local.entity.ConversationSessionEntity
 import com.example.data.local.entity.DailyReviewEntity
 import com.example.data.local.entity.GoalEntity
@@ -220,6 +221,9 @@ interface ConversationSessionDao {
     @Update
     suspend fun update(session: ConversationSessionEntity)
 
+    @Query("UPDATE conversation_sessions SET title = :newTitle, updatedAt = :updatedAt WHERE id = :conversationId")
+    suspend fun updateTitle(conversationId: Long, newTitle: String, updatedAt: Long)
+
     @Query("DELETE FROM conversation_sessions WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
@@ -241,14 +245,39 @@ interface AssistantMessageDao {
     )
     fun observeWindowForSession(sessionId: Long, limit: Int): Flow<List<AssistantMessageEntity>>
 
+    @Query(
+        """
+        SELECT * FROM (
+            SELECT * FROM assistant_messages
+            WHERE sessionId = :conversationId
+            ORDER BY timestamp DESC, id DESC
+            LIMIT :pageSize OFFSET (:pageNumber * :pageSize)
+        ) ORDER BY timestamp ASC, id ASC
+        """
+    )
+    suspend fun getMessagesPage(
+        conversationId: Long,
+        pageNumber: Int,
+        pageSize: Int
+    ): List<AssistantMessageEntity>
+
+    @Query("SELECT * FROM assistant_messages WHERE sessionId = :conversationId ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllForSessionOnce(conversationId: Long): List<AssistantMessageEntity>
+
     @Query("SELECT COUNT(*) FROM assistant_messages WHERE sessionId = :sessionId")
     fun observeCountForSession(sessionId: Long): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM assistant_messages WHERE sessionId = :conversationId")
+    suspend fun getCountForSessionOnce(conversationId: Long): Int
 
     @Query("SELECT * FROM assistant_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getRecentForSessionOnce(sessionId: Long, limit: Int): List<AssistantMessageEntity>
 
     @Query("SELECT * FROM assistant_messages ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getRecentOnce(limit: Int): List<AssistantMessageEntity>
+
+    @Query("SELECT * FROM assistant_messages WHERE sessionId = :conversationId AND clientMessageId = :clientMessageId LIMIT 1")
+    suspend fun getByClientMessageId(conversationId: Long, clientMessageId: String): AssistantMessageEntity?
 
     @Query("SELECT * FROM assistant_messages WHERE sessionId = :sessionId AND pendingActionStatus = 'PENDING' ORDER BY timestamp DESC, id DESC LIMIT 1")
     suspend fun getPendingConfirmationForSession(sessionId: Long): AssistantMessageEntity?
@@ -262,11 +291,29 @@ interface AssistantMessageDao {
     @Update
     suspend fun update(message: AssistantMessageEntity)
 
+    @Query("UPDATE assistant_messages SET deliveryStatus = :status WHERE id = :messageId")
+    suspend fun updateDeliveryStatus(messageId: Long, status: String)
+
     @Query("DELETE FROM assistant_messages WHERE sessionId = :sessionId")
     suspend fun clearSession(sessionId: Long)
 
     @Query("DELETE FROM assistant_messages")
     suspend fun clearAll()
+}
+
+@Dao
+interface ConversationMemoryDao {
+    @Query("SELECT * FROM conversation_memories WHERE conversationId = :conversationId LIMIT 1")
+    suspend fun getByConversationIdOnce(conversationId: Long): ConversationMemoryEntity?
+
+    @Query("SELECT * FROM conversation_memories WHERE conversationId = :conversationId LIMIT 1")
+    fun observeByConversationId(conversationId: Long): Flow<ConversationMemoryEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(memory: ConversationMemoryEntity): Long
+
+    @Query("DELETE FROM conversation_memories WHERE conversationId = :conversationId")
+    suspend fun deleteByConversationId(conversationId: Long)
 }
 
 @Dao

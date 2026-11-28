@@ -19,8 +19,14 @@ class MemoryManager(
     suspend fun getAllSessions(): List<ConversationSessionEntity> =
         repository.getConversationSessionsOnce()
 
+    suspend fun renameSession(sessionId: Long, newTitle: String): Boolean =
+        repository.renameConversationSession(sessionId, newTitle)
+
     suspend fun deleteSession(sessionId: Long) =
         repository.deleteConversationSession(sessionId)
+
+    suspend fun getMessagesPage(sessionId: Long, pageNumber: Int, pageSize: Int): List<AssistantMessageEntity> =
+        repository.getConversationMessagesPage(sessionId, pageNumber, pageSize)
 
     suspend fun recordUserMessageIfPending(
         userMessage: String,

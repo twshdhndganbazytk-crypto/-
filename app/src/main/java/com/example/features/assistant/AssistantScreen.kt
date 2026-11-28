@@ -174,7 +174,9 @@ fun AssistantScreen(
     sessions: List<ConversationSessionEntity> = emptyList(),
     activeSessionId: Long = 1L,
     hasMoreMessages: Boolean = false,
+    isFetchingHistory: Boolean = false,
     isServiceAvailable: Boolean = true,
+    availabilityMessage: String? = null,
     errorMessage: String? = null,
     canRetry: Boolean = false,
     userMemories: List<UserMemoryEntity> = emptyList(),
@@ -188,6 +190,7 @@ fun AssistantScreen(
     onRefreshAvailability: () -> Unit = {},
     onConfirmAction: (Long, Boolean) -> Unit = { _, _ -> },
     onSelectSession: (Long) -> Unit = {},
+    onRenameSession: (Long, String) -> Unit = { _, _ -> },
     onDeleteSession: (Long) -> Unit = {},
     onSelectPersonality: (String) -> Unit = {},
     onSearchMemories: (String) -> Unit = {},
@@ -284,7 +287,7 @@ fun AssistantScreen(
                 onBack = onBack
             )
 
-            // Honest service unavailable banner (local deterministic commands still work!)
+            // Honest AI service unavailable banner: disables sending, preserves history, offers Retry
             AnimatedVisibility(visible = !isServiceAvailable) {
                 Surface(
                     color = WarningOrange.copy(alpha = 0.14f),
@@ -293,6 +296,7 @@ fun AssistantScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("assistant_unavailable_banner")
                 ) {
                     Row(
                         modifier = Modifier
@@ -308,13 +312,17 @@ fun AssistantScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "سرویس ابری هوش مصنوعی آفلاین است؛ دستورات برنامه‌ریزی و مرور محلی فعال‌اند.",
+                            text = availabilityMessage
+                                ?: "سرویس هوش مصنوعی در حال حاضر در دسترس نیست؛ ارسال پیام غیرفعال است و تاریخچه گفتگو محفوظ می‌ماند.",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = onRefreshAvailability) {
-                            Text("بررسی مجدد", color = WarningOrange)
+                        TextButton(
+                            onClick = onRefreshAvailability,
+                            modifier = Modifier.testTag("assistant_refresh_availability_button")
+                        ) {
+                            Text("تلاش مجدد", color = WarningOrange)
                         }
                     }
                 }
@@ -329,6 +337,7 @@ fun AssistantScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("assistant_error_banner")
                 ) {
                     Row(
                         modifier = Modifier
@@ -343,7 +352,10 @@ fun AssistantScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (canRetry) {
-                            TextButton(onClick = onRetryLastMessage) {
+                            TextButton(
+                                onClick = onRetryLastMessage,
+                                modifier = Modifier.testTag("assistant_retry_button")
+                            ) {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("تلاش مجدد", color = DangerRed)
@@ -362,7 +374,7 @@ fun AssistantScreen(
                     WelcomeStarterContent(
                         displayName = cleanDisplayName,
                         accentTint = accent.primary,
-                        enabled = true,
+                        enabled = isServiceAvailable && !isThinking,
                         onSelectPrompt = { prompt ->
                             onSendMessage(prompt)
                         }
@@ -374,7 +386,30 @@ fun AssistantScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        if (hasMoreMessages) {
+                        if (isFetchingHistory) {
+                            item(key = "fetching_older_history") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                        .testTag("assistant_fetching_indicator"),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = accent.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "در حال دریافت پیام‌های قبلی...",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        } else if (hasMoreMessages) {
                             item(key = "load_older_messages") {
                                 Box(
                                     modifier = Modifier.fillMaxWidth(),
@@ -383,7 +418,8 @@ fun AssistantScreen(
                                     OutlinedButton(
                                         onClick = onLoadOlderMessages,
                                         shape = RoundedCornerShape(20.dp),
-                                        border = BorderStroke(1.dp, DarkDivider)
+                                        border = BorderStroke(1.dp, DarkDivider),
+                                        modifier = Modifier.testTag("load_older_messages_button")
                                     ) {
                                         Text(
                                             text = "بارگذاری پیام‌های قبلی",
@@ -459,7 +495,7 @@ fun AssistantScreen(
                 onTextChange = { inputText = it },
                 onSend = {
                     val trimmed = inputText.trim()
-                    if (trimmed.isNotBlank() && !isThinking) {
+                    if (trimmed.isNotBlank() && !isThinking && isServiceAvailable) {
                         inputText = ""
                         onSendMessage(trimmed)
                     }
@@ -529,6 +565,7 @@ fun AssistantScreen(
                     showSessionsSheet = false
                     onSelectSession(sId)
                 },
+                onRenameSession = onRenameSession,
                 onDeleteSession = onDeleteSession
             )
         }
@@ -1023,7 +1060,7 @@ private fun AssistantPillComposer(
     onVoiceInput: () -> Unit
 ) {
     val hasText = inputText.isNotBlank()
-    val canInteract = !isThinking
+    val canInteract = !isThinking && isServiceAvailable
 
     Column(
         modifier = Modifier
@@ -1094,7 +1131,7 @@ private fun AssistantPillComposer(
                             text = if (isServiceAvailable) {
                                 "درباره برنامه‌ات بنویس یا سؤال بپرس..."
                             } else {
-                                "دستور برنامه‌ریزی یا مرور روزانه بنویس..."
+                                "موتور هوش مصنوعی در دسترس نیست"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextMuted

@@ -1,13 +1,13 @@
 package com.example.domain.assistant
 
-import android.util.Log
 import com.example.data.preferences.AssistantPersonality
 import kotlinx.coroutines.CancellationException
 
-private const val TAG = "ResponseGenerator"
-
 class ResponseGenerator(
-    private val aiProvider: AiProvider = FirebaseAiProvider()
+    private val aiProvider: AiProvider = FirebaseAiProvider(),
+    private val promptManager: PromptManager = PromptManager(),
+    private val errorHandler: ErrorHandler = ErrorHandler(),
+    private val aiEngine: AIEngine? = null
 ) {
 
     suspend fun generate(
@@ -33,41 +33,85 @@ class ResponseGenerator(
                 )
             }
             if (!aiProvider.isConfigured) {
+                val err = errorHandler.mapInferenceResult(
+                    AiInferenceResult.NotConfigured,
+                    aiProvider.providerName
+                )
                 return ResponseGenerationOutcome(
-                    text = if (prompt.detectedLanguage == "en") {
-                        "External AI provider (${aiProvider.providerName}) is not configured in this environment. Deterministic planner operations (tasks, goals, habits, reviews, and local memory) remain fully operational."
-                    } else {
-                        "ارائه‌دهنده هوش مصنوعی (${aiProvider.providerName}) در این محیط پیکربندی نشده است؛ اما بخش‌های اجرایی دستیار (ثبت وظایف، مرور صبحگاهی و شبانه، گزارش هفتگی، اهداف، عادت‌ها و حافظه محلی) به‌صورت کامل فعال و قابل استفاده هستند."
-                    },
+                    text = if (prompt.detectedLanguage == "en") err.englishMessage else err.persianMessage,
                     isRemoteSuccess = false,
                     isError = true,
-                    errorReason = "AI_PROVIDER_NOT_CONFIGURED"
+                    errorReason = err.code.name
                 )
             }
+            val err = errorHandler.mapUnavailable(
+                AiAvailabilitySnapshot(AiAvailabilityStatus.OFFLINE, isAvailable = false)
+            )
             return ResponseGenerationOutcome(
-                text = if (prompt.detectedLanguage == "en") {
-                    "The AI service is currently unavailable because there is no internet connection. Please check your connection and try again."
-                } else {
-                    "سرویس هوش مصنوعی در حال حاضر در دسترس نیست (اتصال اینترنت برقرار نیست). لطفاً پس از برقراری اتصال دوباره تلاش کنید."
-                },
+                text = if (prompt.detectedLanguage == "en") err.englishMessage else err.persianMessage,
                 isRemoteSuccess = false,
                 isError = true,
-                errorReason = "SERVICE_UNAVAILABLE"
+                errorReason = err.code.name
             )
         }
 
-        val fullPrompt = buildSystemPrompt(prompt, displayName)
+        val fullPrompt = promptManager.buildConversationPrompt(prompt, displayName)
 
         try {
-            val raw = aiProvider.generateReply(fullPrompt)
-            val text = validate(raw.orEmpty(), prompt)
-            if (text.isNotBlank()) {
-                return ResponseGenerationOutcome(text = text, isRemoteSuccess = true)
+            val result = if (aiEngine != null) {
+                aiEngine.generateReply(fullPrompt)
+            } else {
+                when (val rawResult = aiProvider.generateReplyDetailed(fullPrompt)) {
+                    is AiInferenceResult.Success -> AiExecutionResult.Success(rawResult.text)
+                    else -> AiExecutionResult.Failure(
+                        errorHandler.mapInferenceResult(rawResult, aiProvider.providerName)
+                    )
+                }
+            }
+
+            when (result) {
+                is AiExecutionResult.Success -> {
+                    val validated = validate(result.text, prompt)
+                    if (validated.isNotBlank()) {
+                        return ResponseGenerationOutcome(text = validated, isRemoteSuccess = true)
+                    }
+                }
+                is AiExecutionResult.Failure -> {
+                    if (tool != null && tool.summaryText.isNotBlank()) {
+                        return ResponseGenerationOutcome(
+                            text = applyDeterministicPersonalityTone(
+                                coreSummary = tool.summaryText,
+                                personality = prompt.personality,
+                                hasPendingConfirmation = tool.pendingConfirmationType != null
+                            ),
+                            isRemoteSuccess = false,
+                            isError = false
+                        )
+                    }
+                    return ResponseGenerationOutcome(
+                        text = if (prompt.detectedLanguage == "en") {
+                            result.errorInfo.englishMessage
+                        } else {
+                            result.errorInfo.persianMessage
+                        },
+                        isRemoteSuccess = false,
+                        isError = true,
+                        errorReason = result.errorInfo.code.name
+                    )
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI provider failed: ${e.message}", e)
+            val info = errorHandler.mapException(e)
+            if (tool == null || tool.summaryText.isBlank()) {
+                return ResponseGenerationOutcome(
+                    text = if (prompt.detectedLanguage == "en") info.englishMessage else info.persianMessage,
+                    isRemoteSuccess = false,
+                    isError = true,
+                    errorReason = info.code.name
+                )
+            }
         }
 
         // Honest fallback: return verified local tool summary if one executed, else report error honestly
@@ -82,15 +126,12 @@ class ResponseGenerator(
                 isError = false
             )
         } else {
+            val err = errorHandler.mapInferenceResult(AiInferenceResult.EmptyResponse, aiProvider.providerName)
             ResponseGenerationOutcome(
-                text = if (prompt.detectedLanguage == "en") {
-                    "Could not reach the AI service right now. Please try again."
-                } else {
-                    "در حال حاضر امکان دریافت پاسخ از سرویس هوش مصنوعی وجود ندارد. لطفاً دوباره تلاش کنید."
-                },
+                text = if (prompt.detectedLanguage == "en") err.englishMessage else err.persianMessage,
                 isRemoteSuccess = false,
                 isError = true,
-                errorReason = "AI_UNREACHABLE"
+                errorReason = err.code.name
             )
         }
     }
@@ -102,7 +143,6 @@ class ResponseGenerator(
     ): String {
         val body = coreSummary.trim()
         if (hasPendingConfirmation) {
-            // Preserve unambiguous confirmation wording at the end, add light tone header only if appropriate
             return when (personality) {
                 AssistantPersonality.CONCISE -> body
                 AssistantPersonality.BOLD -> "⚡ تصمیم‌گیری سریع:\n$body"
@@ -147,63 +187,20 @@ class ResponseGenerator(
         if (tool?.pendingConfirmationType != null) {
             return tool.summaryText
         }
-        return cleaned
-    }
 
-    private fun buildSystemPrompt(
-        prompt: AssistantPromptInput,
-        displayName: String?
-    ): String {
-        val historyBlock = if (prompt.context.recentConversation.isEmpty()) {
-            "گفتگوی قبلی در این نشست وجود ندارد."
-        } else {
-            prompt.context.recentConversation.joinToString("\n") { msg ->
-                val role = if (msg.isFromUser) "کاربر" else "دستیار"
-                "$role: ${msg.text}"
+        // Prevent exact verbatim repetition of immediately preceding assistant reply
+        val lastAssistantReply = prompt.context.recentConversation
+            .lastOrNull { !it.isFromUser && !it.isError }
+            ?.text
+            ?.trim()
+        if (!lastAssistantReply.isNullOrBlank() && cleaned == lastAssistantReply && tool == null) {
+            cleaned = if (prompt.detectedLanguage == "en") {
+                "$cleaned\n\nLet me know if you'd like to explore a specific detail further."
+            } else {
+                "$cleaned\n\nاگر بخواهی می‌توانم همین موضوع را دقیق‌تر یا با زاویه دیگری بررسی کنم."
             }
         }
-
-        val toolBlock = prompt.toolResult?.let {
-            """
-            نتیجه واقعی موتورهای اجرایی روی پایگاه‌داده:
-            - وضعیت اجرا: ${if (it.executed) "انجام و در پایگاه‌داده تأیید شد" else "انجام نشد / نیازمند اطلاعات یا تأیید کاربر"}
-            - گزارش دقیق موتور: ${it.summaryText}
-            """.trimIndent()
-        } ?: "هیچ عملیات پایگاه‌داده‌ای در این نوبت اجرا نشده است."
-
-        val langInstruction = if (prompt.detectedLanguage == "en") {
-            "Respond naturally in clear, helpful English matching the user's language."
-        } else {
-            "به فارسی کاملاً طبیعی، دقیق، غیرتکراری و کاربردی پاسخ بده."
-        }
-
-        return """
-            تو دستیار هوشمند حرفه‌ای اپلیکیشن برنامه‌ریزی «همراه تک1» هستی.
-            شخصیت فعال انتخاب‌شده توسط کاربر: **${prompt.personality.persianLabel} (${prompt.personality.englishLabel})**
-            دستورالعمل لحن شخصیت: ${prompt.personality.toneInstruction}
-
-            قوانین اصلی تو:
-            1. $langInstruction
-            2. صداقت و دقت مطلق: اگر عملیات در پایگاه‌داده اجرا نشده (executed=false)، هرگز نگو ثبت یا حذف شد. هیچ عدد، آمار، یا وضعیت تکمیل جعلی نساز و صرفاً داده‌های واقعی snapshot و گزارش ابزار را بازتاب بده. تغییر لحن شخصیت هرگز نباید دقت اعداد، تاریخ‌ها و حقایق را تغییر دهد.
-            3. ادامه پیوسته گفتگو: به تاریخچه مکالمه اخیر و حافظه بلندمدت کاربر توجه کن.
-            4. اگر کاربر صرفاً سلام کرد، کوتاه و گرم مطابق لحن شخصیت و با نام (${displayName ?: "دوست عزیز"}) احوالپرسی کن.
-            5. اگر نتیجه ابزار واقعی موجود است، پاسخ را کاملاً منطبق با داده واقعی ابزار و با لحن شخصیت فعال بنویس.
-            6. به تمام سؤالات عمومی، علمی، برنامه‌نویسی و مشاوره‌ای نیز دقیق پاسخ بده.
-
-            دستورالعمل تکمیلی:
-            ${prompt.instructions}
-
-            وضعیت واقعی برنامه و حافظه کاربر:
-            ${prompt.context.appSnapshotSummary}
-
-            تاریخچه مکالمه اخیر:
-            $historyBlock
-
-            $toolBlock
-
-            پیام فعلی کاربر:
-            ${prompt.question}
-        """.trimIndent()
+        return cleaned
     }
 
     private fun resolveDisplayName(userName: String?): String? {

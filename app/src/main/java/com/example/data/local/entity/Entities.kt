@@ -160,7 +160,7 @@ data class ConversationSessionEntity(
 
 @Entity(
     tableName = "assistant_messages",
-    indices = [Index("sessionId"), Index("timestamp")]
+    indices = [Index("sessionId"), Index("timestamp"), Index("clientMessageId")]
 )
 data class AssistantMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -172,7 +172,31 @@ data class AssistantMessageEntity(
     val pendingActionType: String? = null,
     val pendingActionPayload: String? = null,
     val pendingActionStatus: String? = null, // PENDING, CONFIRMED, CANCELLED
+    val deliveryStatus: String = "SENT", // PENDING, SENT, FAILED
+    val clientMessageId: String? = null,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "conversation_memories",
+    foreignKeys = [
+        ForeignKey(
+            entity = ConversationSessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["conversationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["conversationId"], unique = true)]
+)
+data class ConversationMemoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conversationId: Long,
+    val rollingSummary: String = "",
+    val factsJson: String = "{}",
+    val activeTopic: String = "",
+    val summarizedMessageCount: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(

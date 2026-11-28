@@ -90,8 +90,12 @@ fun ConversationSessionsSheetContent(
     accentColor: Color,
     onStartNewSession: () -> Unit,
     onSelectSession: (Long) -> Unit,
+    onRenameSession: (Long, String) -> Unit = { _, _ -> },
     onDeleteSession: (Long) -> Unit
 ) {
+    var editingSessionId by remember { mutableStateOf<Long?>(null) }
+    var editingTitleText by remember { mutableStateOf("") }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -114,11 +118,52 @@ fun ConversationSessionsSheetContent(
             Button(
                 onClick = onStartNewSession,
                 colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.testTag("sessions_new_chat_button")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("گفتگوی جدید")
+            }
+        }
+
+        if (editingSessionId != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = editingTitleText,
+                    onValueChange = { editingTitleText = it },
+                    placeholder = { Text("عنوان جدید گفتگو...", color = TextMuted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = DarkDivider,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("rename_session_input")
+                )
+                Button(
+                    onClick = {
+                        val targetId = editingSessionId
+                        val clean = editingTitleText.trim()
+                        if (targetId != null && clean.isNotBlank()) {
+                            onRenameSession(targetId, clean)
+                            editingSessionId = null
+                            editingTitleText = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("confirm_rename_session_button")
+                ) {
+                    Text("ذخیره")
+                }
             }
         }
 
@@ -142,7 +187,9 @@ fun ConversationSessionsSheetContent(
                     shape = RoundedCornerShape(14.dp),
                     color = if (isSelected) accentColor.copy(alpha = 0.16f) else DarkSurfaceElevated,
                     border = if (isSelected) BorderStroke(1.dp, accentColor) else null,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("conversation_session_card_${session.id}")
                 ) {
                     Row(
                         modifier = Modifier
@@ -170,10 +217,27 @@ fun ConversationSessionsSheetContent(
                                 color = TextMuted
                             )
                         }
+                        IconButton(
+                            onClick = {
+                                editingSessionId = session.id
+                                editingTitleText = session.title
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("rename_session_button_${session.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "تغییر عنوان گفتگو",
+                                tint = TextSecondary
+                            )
+                        }
                         if (sessions.size > 1) {
                             IconButton(
                                 onClick = { onDeleteSession(session.id) },
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("delete_session_button_${session.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DeleteOutline,

@@ -28,10 +28,13 @@ class ConversationEngine(
         userName: String? = null,
         sessionId: Long = 1L,
         personality: AssistantPersonality = personalityProvider?.invoke() ?: AssistantPersonality.MOTIVATIONAL,
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        skipUserMessagePersist: Boolean = false
     ): AssistantMessageEntity {
         val cleanInput = userMessage.trim()
-        memoryManager.recordUserMessageIfPending(cleanInput, sessionId)
+        if (!skipUserMessagePersist) {
+            memoryManager.recordUserMessageIfPending(cleanInput, sessionId)
+        }
 
         val effectiveIdempotencyKey = idempotencyKey ?: "msg_${sessionId}_${cleanInput.hashCode()}_${System.currentTimeMillis() / 3000L}"
 
@@ -96,7 +99,7 @@ class ConversationEngine(
         // 6. Persist in Session History
         return memoryManager.saveAssistantTurn(
             sessionId = sessionId,
-            userMessage = cleanInput,
+            userMessage = if (skipUserMessagePersist) "" else cleanInput,
             answer = outcome.text,
             actionTag = executionResult?.takeIf { it.executed }?.actionTag,
             isError = outcome.isError,

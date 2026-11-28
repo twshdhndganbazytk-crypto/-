@@ -4,6 +4,15 @@ import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.UserMemoryEntity
 import com.example.data.preferences.AssistantPersonality
 
+enum class AssistantSystemStatus {
+    IDLE,
+    LOADING,
+    FETCHING,
+    SUCCESS,
+    ERROR,
+    UNAVAILABLE
+}
+
 data class DetectedIntent(
     val intentType: String,
     val requiresTool: Boolean,
@@ -21,7 +30,11 @@ data class MemoryContext(
     val recentConversation: List<AssistantMessageEntity>,
     val appSnapshotSummary: String,
     val consentedMemories: List<UserMemoryEntity> = emptyList(),
-    val sessionId: Long = 1L
+    val sessionId: Long = 1L,
+    val conversationSummary: String = "",
+    val conversationFacts: Map<String, String> = emptyMap(),
+    val activeTopic: String = "",
+    val relevantPastMessages: List<AssistantMessageEntity> = emptyList()
 )
 
 data class ToolExecutionResult(

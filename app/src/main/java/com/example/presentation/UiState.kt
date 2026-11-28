@@ -15,6 +15,8 @@ import com.example.data.local.entity.UserMemoryEntity
 import com.example.data.local.entity.WeeklyReviewEntity
 import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferences
+import com.example.domain.assistant.AiAvailabilityStatus
+import com.example.domain.assistant.AssistantSystemStatus
 import com.example.domain.assistant.MemorySearchHit
 import com.example.utilities.JalaliCalendar
 
@@ -39,9 +41,16 @@ data class AssistantUiState(
     val activeSessionId: Long = 1L,
     val messages: List<AssistantMessageEntity> = emptyList(),
     val totalMessagesInSession: Int = 0,
+    val currentPageNumber: Int = 0,
+    val pageSize: Int = 20,
     val hasMoreMessages: Boolean = false,
+    val systemStatus: AssistantSystemStatus = AssistantSystemStatus.IDLE,
     val isThinking: Boolean = false,
+    val isFetchingHistory: Boolean = false,
+    val availabilityStatus: AiAvailabilityStatus = AiAvailabilityStatus.AVAILABLE,
     val isServiceAvailable: Boolean = true,
+    val availabilityMessage: String? = null,
+    val canSendMessage: Boolean = true,
     val errorMessage: String? = null,
     val lastFailedInput: String? = null,
     val userMemories: List<UserMemoryEntity> = emptyList(),

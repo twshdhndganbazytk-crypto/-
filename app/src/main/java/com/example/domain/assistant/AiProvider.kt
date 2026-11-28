@@ -8,9 +8,18 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "AiProvider"
+
+sealed interface AiInferenceResult {
+    data class Success(val text: String) : AiInferenceResult
+    data object NotConfigured : AiInferenceResult
+    data object Timeout : AiInferenceResult
+    data object EmptyResponse : AiInferenceResult
+    data class Failure(val throwable: Throwable, val message: String? = throwable.localizedMessage) : AiInferenceResult
+}
 
 /**
  * Isolated configurable AI provider contract.
@@ -21,6 +30,24 @@ interface AiProvider {
     val isConfigured: Boolean
     suspend fun detectStructuredIntent(prompt: String): String?
     suspend fun generateReply(prompt: String): String?
+
+    suspend fun generateReplyDetailed(prompt: String): AiInferenceResult {
+        if (!isConfigured) return AiInferenceResult.NotConfigured
+        return try {
+            val text = generateReply(prompt)
+            if (!text.isNullOrBlank()) {
+                AiInferenceResult.Success(text)
+            } else {
+                AiInferenceResult.EmptyResponse
+            }
+        } catch (e: TimeoutCancellationException) {
+            AiInferenceResult.Timeout
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AiInferenceResult.Failure(e)
+        }
+    }
 }
 
 class UnconfiguredAiProvider(
@@ -29,6 +56,8 @@ class UnconfiguredAiProvider(
     override val isConfigured: Boolean = false
     override suspend fun detectStructuredIntent(prompt: String): String? = null
     override suspend fun generateReply(prompt: String): String? = null
+    override suspend fun generateReplyDetailed(prompt: String): AiInferenceResult =
+        AiInferenceResult.NotConfigured
 }
 
 class FirebaseAiProvider(
@@ -130,27 +159,57 @@ class FirebaseAiProvider(
     }
 
     override suspend fun generateReply(prompt: String): String? {
-        if (!isConfigured) return null
+        return when (val result = generateReplyDetailed(prompt)) {
+            is AiInferenceResult.Success -> result.text
+            else -> null
+        }
+    }
+
+    override suspend fun generateReplyDetailed(prompt: String): AiInferenceResult {
+        if (!isConfigured) return AiInferenceResult.NotConfigured
+        var lastError: Exception? = null
+        var timedOut = false
+
         try {
             val primary = withTimeout(45_000L) {
                 primaryModel.generateContent(prompt).text
             }
-            if (!primary.isNullOrBlank()) return primary
+            if (!primary.isNullOrBlank()) {
+                return AiInferenceResult.Success(primary)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "Primary generation timed out, trying backup")
+            timedOut = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Primary generation failed, trying backup: ${e.message}")
+            lastError = e
         }
 
         return try {
-            withTimeout(30_000L) {
+            val backup = withTimeout(30_000L) {
                 backupModel.generateContent(prompt).text
             }
+            if (!backup.isNullOrBlank()) {
+                AiInferenceResult.Success(backup)
+            } else if (lastError != null) {
+                AiInferenceResult.Failure(lastError)
+            } else {
+                AiInferenceResult.EmptyResponse
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Backup generation timed out", e)
+            AiInferenceResult.Timeout
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Backup generation failed: ${e.message}", e)
-            null
+            if (timedOut && lastError == null) {
+                AiInferenceResult.Timeout
+            } else {
+                AiInferenceResult.Failure(e)
+            }
         }
     }
 }

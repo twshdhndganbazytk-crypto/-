@@ -300,13 +300,28 @@ class PlannerRepository(private val db: AppDatabase) {
         )
     }
 
+    suspend fun renameConversationSession(sessionId: Long, newTitle: String): Boolean {
+        val clean = newTitle.trim().take(48)
+        if (clean.isBlank()) return false
+        sessionDao.updateTitle(sessionId, clean, System.currentTimeMillis())
+        return true
+    }
+
     suspend fun deleteConversationSession(sessionId: Long) {
         assistantDao.clearSession(sessionId)
+        db.conversationMemoryDao().deleteByConversationId(sessionId)
         sessionDao.deleteById(sessionId)
     }
 
     fun observeSessionMessagesWindow(sessionId: Long, limit: Int): Flow<List<AssistantMessageEntity>> =
         assistantDao.observeWindowForSession(sessionId, limit)
+
+    suspend fun getConversationMessagesPage(
+        sessionId: Long,
+        pageNumber: Int,
+        pageSize: Int
+    ): List<AssistantMessageEntity> =
+        assistantDao.getMessagesPage(sessionId, pageNumber.coerceAtLeast(0), pageSize.coerceIn(1, 100))
 
     fun observeSessionMessageCount(sessionId: Long): Flow<Int> =
         assistantDao.observeCountForSession(sessionId)

@@ -9,6 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.local.dao.ActivityDao
 import com.example.data.local.dao.AssistantMessageDao
 import com.example.data.local.dao.CategoryDao
+import com.example.data.local.dao.ConversationMemoryDao
 import com.example.data.local.dao.ConversationSessionDao
 import com.example.data.local.dao.DailyReviewDao
 import com.example.data.local.dao.GoalDao
@@ -24,6 +25,7 @@ import com.example.data.local.dao.WeeklyReviewDao
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.ConversationMemoryEntity
 import com.example.data.local.entity.ConversationSessionEntity
 import com.example.data.local.entity.DailyReviewEntity
 import com.example.data.local.entity.GoalEntity
@@ -53,12 +55,13 @@ import kotlinx.coroutines.launch
         ReminderEntity::class,
         ConversationSessionEntity::class,
         AssistantMessageEntity::class,
+        ConversationMemoryEntity::class,
         UserMemoryEntity::class,
         DailyReviewEntity::class,
         WeeklyReviewEntity::class,
         IdempotencyRecordEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -73,6 +76,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun conversationSessionDao(): ConversationSessionDao
     abstract fun assistantMessageDao(): AssistantMessageDao
+    abstract fun conversationMemoryDao(): ConversationMemoryDao
     abstract fun userMemoryDao(): UserMemoryDao
     abstract fun dailyReviewDao(): DailyReviewDao
     abstract fun weeklyReviewDao(): WeeklyReviewDao
@@ -206,6 +210,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `assistant_messages` ADD COLUMN `deliveryStatus` TEXT NOT NULL DEFAULT 'SENT'")
+                db.execSQL("ALTER TABLE `assistant_messages` ADD COLUMN `clientMessageId` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_assistant_messages_clientMessageId` ON `assistant_messages` (`clientMessageId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `conversation_memories` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `conversationId` INTEGER NOT NULL,
+                        `rollingSummary` TEXT NOT NULL,
+                        `factsJson` TEXT NOT NULL,
+                        `activeTopic` TEXT NOT NULL,
+                        `summarizedMessageCount` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`conversationId`) REFERENCES `conversation_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_conversation_memories_conversationId` ON `conversation_memories` (`conversationId`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -218,7 +245,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "planyar_local.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

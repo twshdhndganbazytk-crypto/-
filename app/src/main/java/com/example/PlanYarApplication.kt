@@ -4,12 +4,19 @@ import android.app.Application
 import com.example.data.local.AppDatabase
 import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.ConversationHistoryRepository
 import com.example.data.repository.PlannerRepository
+import com.example.data.repository.RoomConversationHistoryRepository
 import com.example.domain.OfflineAssistantEngine
+import com.example.domain.assistant.AIAvailabilityManager
+import com.example.domain.assistant.AIEngine
 import com.example.domain.assistant.AiProvider
 import com.example.domain.assistant.ContextManager
 import com.example.domain.assistant.ConversationEngine
+import com.example.domain.assistant.ConversationManager
+import com.example.domain.assistant.ConversationMemory
 import com.example.domain.assistant.DailyReviewEngine
+import com.example.domain.assistant.ErrorHandler
 import com.example.domain.assistant.FirebaseAiProvider
 import com.example.domain.assistant.GPTResponseEngine
 import com.example.domain.assistant.GeminiAssistantModel
@@ -17,9 +24,11 @@ import com.example.domain.assistant.GoalManagementEngine
 import com.example.domain.assistant.HabitEngine
 import com.example.domain.assistant.IntentDetectionEngine
 import com.example.domain.assistant.MemoryManager
+import com.example.domain.assistant.MessageManager
 import com.example.domain.assistant.PlannerAssistantMemory
 import com.example.domain.assistant.PlannerAssistantTools
 import com.example.domain.assistant.PlanningEngine
+import com.example.domain.assistant.PromptManager
 import com.example.domain.assistant.RecommendationEngine
 import com.example.domain.assistant.ResponseGenerator
 import com.example.domain.assistant.TaskManagementEngine
@@ -34,6 +43,9 @@ import kotlinx.coroutines.launch
 class PlanYarApplication : Application() {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val repository: PlannerRepository by lazy { PlannerRepository(database) }
+    val conversationHistoryRepository: ConversationHistoryRepository by lazy {
+        RoomConversationHistoryRepository(database)
+    }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(this) }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(this) }
     val networkMonitor: NetworkAvailabilityMonitor by lazy { NetworkAvailabilityMonitor(this) }
@@ -44,9 +56,25 @@ class PlanYarApplication : Application() {
     @Volatile
     private var cachedPersonality: AssistantPersonality = AssistantPersonality.MOTIVATIONAL
 
-    // Modular 12-Engine AI Assistant Architecture
+    // 10-Component Plan Melan Conversational Architecture + Domain Planning Engines
+    val errorHandler: ErrorHandler by lazy { ErrorHandler() }
+    val promptManager: PromptManager by lazy { PromptManager() }
+    val aiAvailabilityManager: AIAvailabilityManager by lazy {
+        AIAvailabilityManager(networkMonitor, aiProvider)
+    }
+    val aiEngine: AIEngine by lazy {
+        AIEngine(aiProvider, aiAvailabilityManager, errorHandler)
+    }
+    val conversationMemory: ConversationMemory by lazy {
+        ConversationMemory(conversationHistoryRepository)
+    }
+    val messageManager: MessageManager by lazy {
+        MessageManager(conversationHistoryRepository, conversationMemory)
+    }
     val memoryManager: MemoryManager by lazy { MemoryManager(repository) }
-    val contextManager: ContextManager by lazy { ContextManager(repository, memoryManager) }
+    val contextManager: ContextManager by lazy {
+        ContextManager(repository, memoryManager, conversationMemory)
+    }
     val intentDetectionEngine: IntentDetectionEngine by lazy { IntentDetectionEngine(aiProvider) }
     val planningEngine: PlanningEngine by lazy { PlanningEngine(repository) }
     val taskManagementEngine: TaskManagementEngine by lazy { TaskManagementEngine(repository, reminderScheduler) }
@@ -55,7 +83,14 @@ class PlanYarApplication : Application() {
     val dailyReviewEngine: DailyReviewEngine by lazy { DailyReviewEngine(repository) }
     val weeklyReviewEngine: WeeklyReviewEngine by lazy { WeeklyReviewEngine(repository) }
     val recommendationEngine: RecommendationEngine by lazy { RecommendationEngine(repository) }
-    val responseGenerator: ResponseGenerator by lazy { ResponseGenerator(aiProvider) }
+    val responseGenerator: ResponseGenerator by lazy {
+        ResponseGenerator(
+            aiProvider = aiProvider,
+            promptManager = promptManager,
+            errorHandler = errorHandler,
+            aiEngine = aiEngine
+        )
+    }
 
     val conversationEngine: ConversationEngine by lazy {
         ConversationEngine(
@@ -71,6 +106,19 @@ class PlanYarApplication : Application() {
             recommendationEngine = recommendationEngine,
             responseGenerator = responseGenerator,
             availabilityProvider = networkMonitor,
+            personalityProvider = { cachedPersonality }
+        )
+    }
+
+    val conversationManager: ConversationManager by lazy {
+        ConversationManager(
+            historyRepository = conversationHistoryRepository,
+            messageManager = messageManager,
+            conversationMemory = conversationMemory,
+            contextManager = contextManager,
+            conversationEngine = conversationEngine,
+            availabilityManager = aiAvailabilityManager,
+            errorHandler = errorHandler,
             personalityProvider = { cachedPersonality }
         )
     }
@@ -104,7 +152,7 @@ class PlanYarApplication : Application() {
         NotificationHelper.createNotificationChannel(this)
         CoroutineScope(Dispatchers.IO).launch {
             repository.ensureDefaultCategories()
-            repository.ensureDefaultSession()
+            conversationHistoryRepository.ensureDefaultConversation()
         }
         CoroutineScope(Dispatchers.IO).launch {
             preferencesRepository.preferencesFlow.collect { prefs ->
