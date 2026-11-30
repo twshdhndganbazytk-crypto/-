@@ -36,10 +36,12 @@ class ChatViewModel(
     private val _isThinking = MutableStateFlow(false)
     private val _isFetching = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
+    private val _streamingReplyText = MutableStateFlow("")
 
     val isThinking: StateFlow<Boolean> = _isThinking.asStateFlow()
     val isFetchingHistory: StateFlow<Boolean> = _isFetching.asStateFlow()
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+    val streamingReplyText: StateFlow<String> = _streamingReplyText.asStateFlow()
     val isServiceAvailable: StateFlow<Boolean> = availabilityProvider.isAvailable
     val systemStatus: StateFlow<AssistantSystemStatus> =
         conversationManager?.systemStatus ?: MutableStateFlow(AssistantSystemStatus.IDLE)
@@ -66,33 +68,43 @@ class ChatViewModel(
         if (trimmed.isBlank()) return
         availabilityProvider.refresh()
         conversationManager?.refreshAvailability()
+        val requestSessionId = activeSessionId.value
         viewModelScope.launch {
+            _streamingReplyText.value = ""
             _isThinking.value = true
             _errorMessage.value = null
             try {
                 val clientId = UUID.randomUUID().toString()
+                val chunkHandler: suspend (String) -> Unit = { accumulated ->
+                    if (activeSessionId.value == requestSessionId) {
+                        _streamingReplyText.value = accumulated
+                    }
+                }
                 val reply = if (conversationManager != null) {
                     conversationManager.sendMessage(
-                        conversationId = activeSessionId.value,
+                        conversationId = requestSessionId,
                         userMessage = trimmed,
                         userName = userName,
                         personality = personality,
                         clientMessageId = clientId,
-                        allowOfflineTools = false
+                        allowOfflineTools = false,
+                        onStreamingChunk = chunkHandler
                     )
                 } else {
                     conversationEngine.processMessage(
                         userMessage = trimmed,
                         userName = userName,
-                        sessionId = activeSessionId.value,
+                        sessionId = requestSessionId,
                         personality = personality,
-                        idempotencyKey = clientId
+                        idempotencyKey = clientId,
+                        onStreamingChunk = chunkHandler
                     )
                 }
                 if (reply.isError) {
                     _errorMessage.value = reply.text
                 }
             } finally {
+                _streamingReplyText.value = ""
                 _isThinking.value = false
             }
         }
@@ -100,6 +112,7 @@ class ChatViewModel(
 
     fun startNewSession() {
         viewModelScope.launch {
+            _streamingReplyText.value = ""
             val newId = conversationManager?.createConversation()
                 ?: conversationEngine.memoryManager.createNewSession()
             activeSessionId.value = newId

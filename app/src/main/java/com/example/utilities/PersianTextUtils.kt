@@ -41,4 +41,24 @@ object PersianTextUtils {
         val m = (totalMinutes % 60).coerceIn(0, 59)
         return formatTime(h, m, usePersianDigits)
     }
+
+    fun containsPersian(text: String): Boolean =
+        text.any { ch ->
+            ch in '\u0600'..'\u06FF' ||
+                ch in '\uFB50'..'\uFDFF' ||
+                ch in '\uFE70'..'\uFEFF'
+        }
+
+    /**
+     * Wraps embedded Latin/code/URL tokens in Unicode LRI..PDI isolates (\u2066..\u2069)
+     * for display inside RTL Persian paragraphs so punctuation/parentheses do not flip.
+     */
+    fun isolateEmbeddedLtrForDisplay(text: String): String {
+        if (!containsPersian(text)) return text
+        val ltrPattern = Regex("""(https?://\S+|[A-Za-z][A-Za-z0-9_./:+@#\-]*(?:\s+[A-Za-z0-9_./:+@#\-]+)*(?:\(\))?)""")
+        return ltrPattern.replace(text) { match ->
+            "\u2066${match.value}\u2069"
+        }
+    }
 }
+

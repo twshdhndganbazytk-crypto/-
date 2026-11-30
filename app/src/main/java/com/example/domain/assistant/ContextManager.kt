@@ -134,17 +134,31 @@ class ContextManager(
             $reviewsBlock
         """.trimIndent()
 
-        // Strictly isolated to `sessionId` (never reads messages or memory from other conversations)
-        val recentMessages = memoryManager.getRecentMessages(sessionId, 12)
-            .filterNot { it.isFromUser && it.text == userMessage.trim() }
-            .takeLast(10)
+        // Strictly isolated to `sessionId` (never reads messages or memory from other conversations).
+        // Exclude only the trailing current pending user message (never drop earlier repeated turns).
+        val rawRecent = memoryManager.getRecentMessages(sessionId, 14)
+            .filter { !it.isError }
+        val trimmedInput = userMessage.trim()
+        val droppedCurrentId = if (
+            rawRecent.lastOrNull()?.let { it.isFromUser && it.text.trim() == trimmedInput } == true
+        ) {
+            rawRecent.last().id
+        } else {
+            null
+        }
+        val recentWithoutCurrent = if (droppedCurrentId != null) {
+            rawRecent.dropLast(1)
+        } else {
+            rawRecent
+        }
+        val recentMessages = recentWithoutCurrent.takeLast(10)
 
         val memSnapshot = conversationMemory?.getSnapshot(sessionId)
-        val recentIds = recentMessages.map { it.id }.toSet()
+        val excludeIds = recentMessages.map { it.id }.toSet() + listOfNotNull(droppedCurrentId)
         val relevantPast = conversationMemory?.retrieveRelevantPastMessages(
             conversationId = sessionId,
             query = userMessage,
-            excludeIds = recentIds,
+            excludeIds = excludeIds,
             limit = 4
         ).orEmpty()
 
@@ -158,7 +172,8 @@ class ContextManager(
             conversationSummary = memSnapshot?.rollingSummary.orEmpty(),
             conversationFacts = memSnapshot?.facts.orEmpty(),
             activeTopic = memSnapshot?.activeTopic.orEmpty(),
-            relevantPastMessages = relevantPast
+            relevantPastMessages = relevantPast,
+            conversationNotes = memSnapshot?.notes.orEmpty()
         )
     }
 }

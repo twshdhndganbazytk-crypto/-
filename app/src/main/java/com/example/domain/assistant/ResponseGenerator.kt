@@ -13,6 +13,16 @@ class ResponseGenerator(
     suspend fun generate(
         prompt: AssistantPromptInput,
         isServiceAvailable: Boolean
+    ): ResponseGenerationOutcome = generateStreaming(
+        prompt = prompt,
+        isServiceAvailable = isServiceAvailable,
+        onChunk = {}
+    )
+
+    suspend fun generateStreaming(
+        prompt: AssistantPromptInput,
+        isServiceAvailable: Boolean,
+        onChunk: suspend (String) -> Unit
     ): ResponseGenerationOutcome {
         val displayName = resolveDisplayName(prompt.context.userName)
         val tool = prompt.toolResult
@@ -55,50 +65,89 @@ class ResponseGenerator(
             )
         }
 
-        val fullPrompt = promptManager.buildConversationPrompt(prompt, displayName)
+        // If a confirmation prompt is waiting for user approval, keep deterministic clarity immediately
+        if (tool?.pendingConfirmationType != null && tool.summaryText.isNotBlank()) {
+            return ResponseGenerationOutcome(
+                text = applyDeterministicPersonalityTone(
+                    coreSummary = tool.summaryText,
+                    personality = prompt.personality,
+                    hasPendingConfirmation = true
+                ),
+                isRemoteSuccess = false,
+                isError = false
+            )
+        }
+
+        val request = promptManager.buildPromptRequest(prompt, displayName)
 
         try {
-            val result = if (aiEngine != null) {
-                aiEngine.generateReply(fullPrompt)
+            var completedText: String? = null
+            var failureInfo: AssistantErrorInfo? = null
+
+            val eventFlow = if (aiEngine != null) {
+                aiEngine.generateReplyStream(request)
             } else {
-                when (val rawResult = aiProvider.generateReplyDetailed(fullPrompt)) {
-                    is AiInferenceResult.Success -> AiExecutionResult.Success(rawResult.text)
-                    else -> AiExecutionResult.Failure(
-                        errorHandler.mapInferenceResult(rawResult, aiProvider.providerName)
-                    )
+                kotlinx.coroutines.flow.flow {
+                    aiProvider.generateReplyStream(request).collect { ev ->
+                        when (ev) {
+                            is AiStreamEvent.Delta -> emit(AiExecutionStreamEvent.Chunk(ev.accumulatedText))
+                            is AiStreamEvent.Completed -> emit(AiExecutionStreamEvent.Completed(ev.fullText))
+                            is AiStreamEvent.Failed -> emit(
+                                AiExecutionStreamEvent.Failure(
+                                    errorHandler.mapInferenceResult(ev.result, aiProvider.providerName)
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
-            when (result) {
-                is AiExecutionResult.Success -> {
-                    val validated = validate(result.text, prompt)
-                    if (validated.isNotBlank()) {
-                        return ResponseGenerationOutcome(text = validated, isRemoteSuccess = true)
+            eventFlow.collect { event ->
+                when (event) {
+                    is AiExecutionStreamEvent.Chunk -> {
+                        val preview = sanitizeStreamPreview(event.accumulatedText)
+                        if (preview.isNotBlank()) {
+                            onChunk(preview)
+                        }
+                    }
+                    is AiExecutionStreamEvent.Completed -> {
+                        completedText = event.text
+                    }
+                    is AiExecutionStreamEvent.Failure -> {
+                        failureInfo = event.errorInfo
                     }
                 }
-                is AiExecutionResult.Failure -> {
-                    if (tool != null && tool.summaryText.isNotBlank()) {
-                        return ResponseGenerationOutcome(
-                            text = applyDeterministicPersonalityTone(
-                                coreSummary = tool.summaryText,
-                                personality = prompt.personality,
-                                hasPendingConfirmation = tool.pendingConfirmationType != null
-                            ),
-                            isRemoteSuccess = false,
-                            isError = false
-                        )
-                    }
+            }
+
+            completedText?.let { raw ->
+                val validated = validate(raw, prompt)
+                if (validated.isNotBlank()) {
+                    return ResponseGenerationOutcome(text = validated, isRemoteSuccess = true)
+                }
+            }
+
+            failureInfo?.let { errInfo ->
+                if (tool != null && tool.summaryText.isNotBlank()) {
                     return ResponseGenerationOutcome(
-                        text = if (prompt.detectedLanguage == "en") {
-                            result.errorInfo.englishMessage
-                        } else {
-                            result.errorInfo.persianMessage
-                        },
+                        text = applyDeterministicPersonalityTone(
+                            coreSummary = tool.summaryText,
+                            personality = prompt.personality,
+                            hasPendingConfirmation = tool.pendingConfirmationType != null
+                        ),
                         isRemoteSuccess = false,
-                        isError = true,
-                        errorReason = result.errorInfo.code.name
+                        isError = false
                     )
                 }
+                return ResponseGenerationOutcome(
+                    text = if (prompt.detectedLanguage == "en") {
+                        errInfo.englishMessage
+                    } else {
+                        errInfo.persianMessage
+                    },
+                    isRemoteSuccess = false,
+                    isError = true,
+                    errorReason = errInfo.code.name
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -114,7 +163,7 @@ class ResponseGenerator(
             }
         }
 
-        // Honest fallback: return verified local tool summary if one executed, else report error honestly
+        // Honest fallback: return verified local tool summary if one exists, else report empty/error honestly
         return if (tool != null && tool.summaryText.isNotBlank()) {
             ResponseGenerationOutcome(
                 text = applyDeterministicPersonalityTone(
@@ -166,19 +215,17 @@ class ResponseGenerator(
     }
 
     fun validate(rawAnswer: String, prompt: AssistantPromptInput): String {
-        var cleaned = rawAnswer.trim()
+        var cleaned = stripLeadingRoleTags(rawAnswer.trim())
         if (cleaned.startsWith("```") && cleaned.endsWith("```")) {
-            cleaned = cleaned
-                .removePrefix("```markdown")
-                .removePrefix("```json")
-                .removePrefix("```")
-                .removeSuffix("```")
-                .trim()
+            val firstNewline = cleaned.indexOf('\n')
+            val withoutOpen = if (firstNewline in 3..18) {
+                cleaned.substring(firstNewline + 1)
+            } else {
+                cleaned.removePrefix("```")
+            }
+            cleaned = withoutOpen.removeSuffix("```").trim()
         }
-        cleaned = cleaned
-            .removePrefix("دستیار:")
-            .removePrefix("Assistant:")
-            .trim()
+        cleaned = stripLeadingRoleTags(cleaned)
 
         val tool = prompt.toolResult
         if (tool != null && !tool.executed && cleaned.contains("با موفقیت ثبت شد")) {
@@ -186,6 +233,13 @@ class ResponseGenerator(
         }
         if (tool?.pendingConfirmationType != null) {
             return tool.summaryText
+        }
+
+        // Guard against returning verbatim echo of the user's question as the assistant answer
+        val normalizedQuestion = prompt.question.trim().trimEnd('!', '؟', '?', '.', ' ')
+        val normalizedAnswer = cleaned.trimEnd('!', '؟', '?', '.', ' ')
+        if (normalizedQuestion.length >= 3 && normalizedAnswer == normalizedQuestion && tool == null) {
+            return ""
         }
 
         // Prevent exact verbatim repetition of immediately preceding assistant reply
@@ -201,6 +255,26 @@ class ResponseGenerator(
             }
         }
         return cleaned
+    }
+
+    private fun sanitizeStreamPreview(accumulated: String): String {
+        return stripLeadingRoleTags(accumulated)
+    }
+
+    private fun stripLeadingRoleTags(text: String): String {
+        var result = text.trimStart()
+        val prefixes = listOf("دستیار:", "Assistant:", "assistant:", "model:", "همراه تک1:", "TAK1 GPT:")
+        var changed = true
+        while (changed) {
+            changed = false
+            for (prefix in prefixes) {
+                if (result.startsWith(prefix)) {
+                    result = result.removePrefix(prefix).trimStart()
+                    changed = true
+                }
+            }
+        }
+        return result
     }
 
     private fun resolveDisplayName(userName: String?): String? {

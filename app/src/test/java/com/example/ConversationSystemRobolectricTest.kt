@@ -274,7 +274,7 @@ class ConversationSystemRobolectricTest {
         // 1st attempt fails -> ERROR state, user message persisted once
         val errReply = manager.sendMessage(
             conversationId = convId,
-            userMessage = "یک برنامه تمرینی پیشنهاد بده",
+            userMessage = "تفاوت کاتلین و جاوا چیست؟",
             clientMessageId = stableClientId
         )
         assertTrue(errReply.isError)
@@ -285,7 +285,7 @@ class ConversationSystemRobolectricTest {
         shouldFail = false
         val okReply = manager.sendMessage(
             conversationId = convId,
-            userMessage = "یک برنامه تمرینی پیشنهاد بده",
+            userMessage = "تفاوت کاتلین و جاوا چیست؟",
             clientMessageId = stableClientId
         )
         assertFalse(okReply.isError)

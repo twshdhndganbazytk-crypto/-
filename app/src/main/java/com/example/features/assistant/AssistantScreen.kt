@@ -109,13 +109,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.utilities.PersianTextUtils
 import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.AssistantMessageEntity
 import com.example.data.local.entity.ConversationSessionEntity
@@ -185,6 +188,7 @@ fun AssistantScreen(
     todayEveningReview: DailyReviewEntity? = null,
     latestWeeklyReview: WeeklyReviewEntity? = null,
     memorySearchResults: List<MemorySearchHit> = emptyList(),
+    streamingReplyText: String = "",
     onLoadOlderMessages: () -> Unit = {},
     onRetryLastMessage: () -> Unit = {},
     onRefreshAvailability: () -> Unit = {},
@@ -238,8 +242,9 @@ fun AssistantScreen(
         }
     }
 
-    LaunchedEffect(messages.lastOrNull()?.id, isThinking) {
-        val totalCount = messages.size + (if (hasMoreMessages) 1 else 0) + (if (isThinking) 1 else 0)
+    LaunchedEffect(messages.lastOrNull()?.id, isThinking, streamingReplyText.isNotBlank()) {
+        val showStreamingOrThinking = streamingReplyText.isNotBlank() || isThinking
+        val totalCount = messages.size + (if (hasMoreMessages) 1 else 0) + (if (showStreamingOrThinking) 1 else 0)
         if (totalCount > 0) {
             listState.animateScrollToItem(totalCount - 1)
         }
@@ -370,7 +375,7 @@ fun AssistantScreen(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                if (messages.isEmpty() && !isThinking) {
+                if (messages.isEmpty() && !isThinking && streamingReplyText.isBlank()) {
                     WelcomeStarterContent(
                         displayName = cleanDisplayName,
                         accentTint = accent.primary,
@@ -458,7 +463,14 @@ fun AssistantScreen(
                             }
                         }
 
-                        if (isThinking) {
+                        if (streamingReplyText.isNotBlank()) {
+                            item(key = "assistant_streaming") {
+                                StreamingAssistantReplyBlock(
+                                    text = streamingReplyText,
+                                    accentColor = accent.primary
+                                )
+                            }
+                        } else if (isThinking) {
                             item(key = "assistant_thinking") {
                                 Row(
                                     modifier = Modifier
@@ -894,14 +906,22 @@ private fun WelcomeStarterContent(
 
 @Composable
 private fun UserPromptCard(text: String) {
+    val displayText = remember(text) {
+        PersianTextUtils.isolateEmbeddedLtrForDisplay(text)
+    }
+    val textDirection = remember(text) {
+        if (PersianTextUtils.containsPersian(text)) TextDirection.Rtl else TextDirection.ContentOrLtr
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = UserBubbleBg,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assistant_user_bubble")
     ) {
         Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
+            text = displayText,
+            style = MaterialTheme.typography.bodyLarge.copy(textDirection = textDirection),
             fontSize = 15.sp,
             lineHeight = 24.sp,
             color = TextPrimary,
@@ -909,6 +929,52 @@ private fun UserPromptCard(text: String) {
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 16.dp)
         )
+    }
+}
+
+@Composable
+private fun StreamingAssistantReplyBlock(
+    text: String,
+    accentColor: Color
+) {
+    val formattedText = remember(text, accentColor) {
+        parseAssistantRichText(text, accentColor)
+    }
+    val textDirection = remember(text) {
+        if (PersianTextUtils.containsPersian(text)) TextDirection.Rtl else TextDirection.ContentOrLtr
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assistant_streaming_bubble"),
+        verticalAlignment = Alignment.Top
+    ) {
+        GlowingSparkleOrb(size = 34.dp, showGlow = false)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = formattedText,
+                style = MaterialTheme.typography.bodyLarge.copy(textDirection = textDirection),
+                fontSize = 15.sp,
+                lineHeight = 26.sp,
+                color = TextPrimary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    strokeWidth = 1.5.dp,
+                    color = accentColor,
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "در حال نوشتن...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            }
+        }
     }
 }
 
@@ -925,8 +991,11 @@ private fun AssistantReplyBlock(
     onThumbDown: () -> Unit,
     onCopy: () -> Unit
 ) {
-    val formattedText = remember(message.text) {
-        parseBoldMarkdown(message.text)
+    val formattedText = remember(message.text, accentColor) {
+        parseAssistantRichText(message.text, accentColor)
+    }
+    val textDirection = remember(message.text) {
+        if (PersianTextUtils.containsPersian(message.text)) TextDirection.Rtl else TextDirection.ContentOrLtr
     }
 
     Row(
@@ -938,7 +1007,7 @@ private fun AssistantReplyBlock(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = formattedText,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(textDirection = textDirection),
                 fontSize = 15.sp,
                 lineHeight = 26.sp,
                 color = if (message.isError) DangerRed else TextPrimary,
@@ -1133,7 +1202,7 @@ private fun AssistantPillComposer(
                             } else {
                                 "موتور هوش مصنوعی در دسترس نیست"
                             },
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Rtl),
                             color = TextMuted
                         )
                     }
@@ -1142,7 +1211,10 @@ private fun AssistantPillComposer(
                         onValueChange = onTextChange,
                         enabled = canInteract,
                         maxLines = 4,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = TextPrimary,
+                            textDirection = TextDirection.ContentOrRtl
+                        ),
                         cursorBrush = SolidColor(cursorColor),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(
@@ -1270,27 +1342,138 @@ private fun GlowingSparkleOrb(size: Dp, showGlow: Boolean) {
     }
 }
 
-private fun parseBoldMarkdown(raw: String): AnnotatedString {
+internal fun parseAssistantRichText(raw: String, accentColor: Color = Color(0xFF936AF0)): AnnotatedString {
+    val lines = raw.replace("\r\n", "\n").split('\n')
+    val hasPersianDocument = PersianTextUtils.containsPersian(raw)
+    var inCodeFence = false
+
     return buildAnnotatedString {
-        var idx = 0
-        while (idx < raw.length) {
-            val start = raw.indexOf("**", idx)
-            if (start == -1) {
-                append(raw.substring(idx))
+        lines.forEachIndexed { lineIndex, originalLine ->
+            val trimmedStart = originalLine.trimStart()
+
+            if (trimmedStart.startsWith("```")) {
+                inCodeFence = !inCodeFence
+                if (lineIndex < lines.lastIndex) append('\n')
+                return@forEachIndexed
+            }
+
+            if (inCodeFence) {
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFE6DFF2),
+                        background = Color(0xFF282233)
+                    )
+                ) {
+                    append("\u2066$originalLine\u2069")
+                }
+                if (lineIndex < lines.lastIndex) append('\n')
+                return@forEachIndexed
+            }
+
+            val headingLevel = when {
+                trimmedStart.startsWith("### ") -> 3
+                trimmedStart.startsWith("## ") -> 2
+                trimmedStart.startsWith("# ") -> 1
+                else -> 0
+            }
+
+            val processedLine = when {
+                headingLevel > 0 -> trimmedStart.drop(headingLevel + 1).trimStart()
+                trimmedStart.startsWith("- ") -> "• ${trimmedStart.drop(2)}"
+                trimmedStart.startsWith("* ") -> "• ${trimmedStart.drop(2)}"
+                else -> originalLine
+            }
+
+            if (headingLevel > 0) {
+                withStyle(
+                    SpanStyle(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (headingLevel == 1) 17.sp else 16.sp,
+                        color = Color.White
+                    )
+                ) {
+                    appendInlineMarkdownAndBidi(
+                        text = processedLine,
+                        isolateLtr = hasPersianDocument,
+                        accentColor = accentColor
+                    )
+                }
+            } else {
+                appendInlineMarkdownAndBidi(
+                    text = processedLine,
+                    isolateLtr = hasPersianDocument,
+                    accentColor = accentColor
+                )
+            }
+
+            if (lineIndex < lines.lastIndex) {
+                append('\n')
+            }
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.appendInlineMarkdownAndBidi(
+    text: String,
+    isolateLtr: Boolean,
+    accentColor: Color
+) {
+    var idx = 0
+    while (idx < text.length) {
+        val boldStart = text.indexOf("**", idx)
+        val codeStart = text.indexOf('`', idx)
+
+        val nextType = when {
+            boldStart == -1 && codeStart == -1 -> 0
+            boldStart != -1 && (codeStart == -1 || boldStart < codeStart) -> 1
+            else -> 2
+        }
+
+        if (nextType == 0) {
+            val rest = text.substring(idx)
+            append(if (isolateLtr) PersianTextUtils.isolateEmbeddedLtrForDisplay(rest) else rest)
+            break
+        }
+
+        if (nextType == 1) {
+            val boldEnd = text.indexOf("**", boldStart + 2)
+            if (boldEnd == -1) {
+                val rest = text.substring(idx)
+                append(if (isolateLtr) PersianTextUtils.isolateEmbeddedLtrForDisplay(rest) else rest)
                 break
             }
-            val end = raw.indexOf("**", start + 2)
-            if (end == -1) {
-                append(raw.substring(idx))
-                break
+            if (boldStart > idx) {
+                val plain = text.substring(idx, boldStart)
+                append(if (isolateLtr) PersianTextUtils.isolateEmbeddedLtrForDisplay(plain) else plain)
             }
-            if (start > idx) {
-                append(raw.substring(idx, start))
-            }
+            val inner = text.substring(boldStart + 2, boldEnd)
             withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                append(raw.substring(start + 2, end))
+                append(if (isolateLtr) PersianTextUtils.isolateEmbeddedLtrForDisplay(inner) else inner)
             }
-            idx = end + 2
+            idx = boldEnd + 2
+        } else {
+            val codeEnd = text.indexOf('`', codeStart + 1)
+            if (codeEnd == -1) {
+                val rest = text.substring(idx)
+                append(if (isolateLtr) PersianTextUtils.isolateEmbeddedLtrForDisplay(rest) else rest)
+                break
+            }
+            if (codeStart > idx) {
+                val plain = text.substring(idx, codeStart)
+                append(if (isolateLtr) PersianTextUtils.isolateEmbeddedLtrForDisplay(plain) else plain)
+            }
+            val codeText = text.substring(codeStart + 1, codeEnd)
+            withStyle(
+                SpanStyle(
+                    fontFamily = FontFamily.Monospace,
+                    color = accentColor.copy(alpha = 0.95f),
+                    background = Color(0xFF2B2535)
+                )
+            ) {
+                append("\u2066$codeText\u2069")
+            }
+            idx = codeEnd + 1
         }
     }
 }

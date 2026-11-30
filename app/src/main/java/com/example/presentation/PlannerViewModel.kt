@@ -64,6 +64,7 @@ class PlannerViewModel(
     private val _lastFailedInput = MutableStateFlow<String?>(null)
     private val _lastFailedClientMessageId = MutableStateFlow<String?>(null)
     private val _memorySearchResults = MutableStateFlow<List<MemorySearchHit>>(emptyList())
+    private val _streamingReplyText = MutableStateFlow("")
 
     private val _feedback = MutableSharedFlow<ActionFeedback>()
     val feedback: SharedFlow<ActionFeedback> = _feedback.asSharedFlow()
@@ -144,7 +145,8 @@ class PlannerViewModel(
         preferencesRepository.preferencesFlow,
         repository.dailyReviews,
         repository.weeklyReviews,
-        _memorySearchResults
+        _memorySearchResults,
+        _streamingReplyText
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val sessions = values[0] as List<com.example.data.local.entity.ConversationSessionEntity>
@@ -164,6 +166,7 @@ class PlannerViewModel(
         val dailyReviews = values[14] as List<DailyReviewEntity>
         val weeklyReviews = values[15] as List<WeeklyReviewEntity>
         val searchHits = values[16] as List<MemorySearchHit>
+        val streamingText = values[17] as String
 
         val effectiveAvailable = if (conversationManager != null) availSnap.isAvailable else netAvailable
         val effectiveStatus = when {
@@ -198,7 +201,8 @@ class PlannerViewModel(
             todayMorningReview = dailyReviews.firstOrNull { it.epochDay == today && it.reviewPhase == "MORNING" },
             todayEveningReview = dailyReviews.firstOrNull { it.epochDay == today && it.reviewPhase == "EVENING" },
             latestWeeklyReview = weeklyReviews.firstOrNull(),
-            memorySearchResults = searchHits
+            memorySearchResults = searchHits,
+            streamingReplyText = streamingText
         )
     }.stateIn(
         scope = viewModelScope,
@@ -802,7 +806,9 @@ class PlannerViewModel(
         val trimmed = input.trim()
         if (trimmed.isBlank()) return
         val clientMessageId = explicitClientMessageId ?: UUID.randomUUID().toString()
+        val requestSessionId = _activeSessionId.value
         viewModelScope.launch {
+            _streamingReplyText.value = ""
             _isAssistantThinking.value = true
             _assistantError.value = null
             _lastFailedInput.value = null
@@ -811,22 +817,29 @@ class PlannerViewModel(
                 val prefs = uiState.value.preferences
                 val userName = prefs.userName.takeIf { it.isNotBlank() }
                 val personality = AssistantPersonality.fromKey(prefs.assistantPersonalityKey)
+                val chunkHandler: suspend (String) -> Unit = { accumulated ->
+                    if (_activeSessionId.value == requestSessionId) {
+                        _streamingReplyText.value = accumulated
+                    }
+                }
                 val reply = if (conversationManager != null) {
                     conversationManager.sendMessage(
-                        conversationId = _activeSessionId.value,
+                        conversationId = requestSessionId,
                         userMessage = trimmed,
                         userName = userName,
                         personality = personality,
                         clientMessageId = clientMessageId,
-                        allowOfflineTools = false
+                        allowOfflineTools = false,
+                        onStreamingChunk = chunkHandler
                     )
                 } else {
                     conversationEngine.processMessage(
                         userMessage = trimmed,
                         userName = userName,
-                        sessionId = _activeSessionId.value,
+                        sessionId = requestSessionId,
                         personality = personality,
-                        idempotencyKey = clientMessageId
+                        idempotencyKey = clientMessageId,
+                        onStreamingChunk = chunkHandler
                     )
                 }
                 if (reply.isError) {
@@ -839,6 +852,7 @@ class PlannerViewModel(
                 _lastFailedInput.value = trimmed
                 _lastFailedClientMessageId.value = clientMessageId
             } finally {
+                _streamingReplyText.value = ""
                 _isAssistantThinking.value = false
             }
         }
@@ -995,6 +1009,7 @@ class PlannerViewModel(
 
     fun startNewAssistantSession() {
         viewModelScope.launch {
+            _streamingReplyText.value = ""
             val newId = conversationManager?.createConversation("گفتگوی جدید")
                 ?: conversationEngine.memoryManager.createNewSession("گفتگوی جدید")
             _activeSessionId.value = newId
@@ -1007,6 +1022,7 @@ class PlannerViewModel(
 
     fun selectAssistantSession(sessionId: Long) {
         viewModelScope.launch {
+            _streamingReplyText.value = ""
             conversationManager?.continueConversation(sessionId)
             _activeSessionId.value = sessionId
             _currentPageNumber.value = 0
@@ -1030,6 +1046,7 @@ class PlannerViewModel(
 
     fun deleteAssistantSession(sessionId: Long) {
         viewModelScope.launch {
+            _streamingReplyText.value = ""
             if (conversationManager != null) {
                 conversationManager.deleteConversation(sessionId)
             } else {

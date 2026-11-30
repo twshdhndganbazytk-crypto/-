@@ -114,7 +114,8 @@ class ConversationManager(
         userName: String? = null,
         personality: AssistantPersonality = personalityProvider?.invoke() ?: AssistantPersonality.MOTIVATIONAL,
         clientMessageId: String = UUID.randomUUID().toString(),
-        allowOfflineTools: Boolean = false
+        allowOfflineTools: Boolean = false,
+        onStreamingChunk: (suspend (String) -> Unit)? = null
     ): AssistantMessageEntity {
         val cleanInput = userMessage.trim()
         require(cleanInput.isNotBlank()) { "Message text cannot be blank." }
@@ -159,7 +160,8 @@ class ConversationManager(
                 sessionId = conversationId,
                 personality = personality,
                 idempotencyKey = clientMessageId,
-                skipUserMessagePersist = true
+                skipUserMessagePersist = true,
+                onStreamingChunk = onStreamingChunk
             )
 
             // Sync isolated ConversationMemory with the assistant reply

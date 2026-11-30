@@ -20,43 +20,52 @@ enum class AssistantPersonality(
     val persianLabel: String,
     val englishLabel: String,
     val subtitle: String,
-    val toneInstruction: String
+    val toneInstruction: String,
+    val persianToneInstruction: String
 ) {
     MOTIVATIONAL(
         key = "MOTIVATIONAL",
         persianLabel = "انگیزشی",
         englishLabel = "Motivational",
         subtitle = "گرم، امیدوارکننده و مشوق در پیشرفت",
-        toneInstruction = "Use an encouraging, warm, action-oriented motivational tone while preserving every real number, date, and fact strictly accurately."
+        toneInstruction = "Use an encouraging, warm, action-oriented motivational tone while preserving every real number, date, and fact strictly accurately.",
+        persianToneInstruction = "با لحن گرم، صمیمی، امیدوارکننده و انگیزه‌بخش به فارسی روان بنویس؛ بر قدم‌های عملی تمرکز کن و همه عددها، تاریخ‌ها و واقعیت‌ها را دقیق حفظ کن."
     ),
     POETIC(
         key = "POETIC",
         persianLabel = "شاعرانه",
         englishLabel = "Poetic",
         subtitle = "لطیف، الهام‌بخش و تصویرساز",
-        toneInstruction = "Use an eloquent, gentle, mildly poetic literary tone while keeping all numbers, dates, tasks, and factual details 100% accurate and clear."
+        toneInstruction = "Use an eloquent, gentle, mildly poetic literary tone while keeping all numbers, dates, tasks, and factual details 100% accurate and clear.",
+        persianToneInstruction = "با لحن لطیف، ادیبانه و الهام‌بخش به فارسی سلیس بنویس؛ در عین زیبایی بیان، همه عددها، تاریخ‌ها و اطلاعات واقعی را دقیق و روشن نگه دار."
     ),
     HUMOROUS(
         key = "HUMOROUS",
         persianLabel = "شوخ‌طبع",
         englishLabel = "Humorous",
         subtitle = "دوستانه و با طنز سبک و دلنشین",
-        toneInstruction = "Use a light, friendly, clever conversational humor without exaggerating or changing any factual numbers, tasks, or statuses."
+        toneInstruction = "Use a light, friendly, clever conversational humor without exaggerating or changing any factual numbers, tasks, or statuses.",
+        persianToneInstruction = "با لحن دوستانه، خوش‌صحبت و با چاشنی طنز ملایم و محترمانه به فارسی روان بنویس؛ بدون آنکه هیچ عدد، وظیفه یا واقعیتی را تغییر دهی."
     ),
     CONCISE(
         key = "CONCISE",
         persianLabel = "کوتاه و دقیق",
         englishLabel = "Concise",
         subtitle = "مستقیم، خلاصه و بدون حاشیه",
-        toneInstruction = "Be ultra-concise, direct, structured, and crisp. Zero fluff while preserving complete factual accuracy."
+        toneInstruction = "Be ultra-concise, direct, structured, and crisp. Zero fluff while preserving complete factual accuracy.",
+        persianToneInstruction = "کاملاً کوتاه، مستقیم، ساختاریافته و بدون حاشیه به فارسی بنویس؛ در کمترین جمله بیشترین دقت و وضوح را ارائه بده."
     ),
     BOLD(
         key = "BOLD",
         persianLabel = "جسورانه",
         englishLabel = "Bold",
         subtitle = "قاطع، صریح و متمرکز بر نتیجه",
-        toneInstruction = "Use a direct, decisive, bold coaching voice that challenges procrastination directly while staying strictly truthful to real data."
+        toneInstruction = "Use a direct, decisive, bold coaching voice that challenges procrastination directly while staying strictly truthful to real data.",
+        persianToneInstruction = "با لحن قاطع، صریح، شفاف و نتیجه‌محور به فارسی بنویس؛ تعلل را محترمانه به چالش بکش و کاملاً به داده‌های واقعی پایبند بمان."
     );
+
+    fun toneInstructionFor(language: String): String =
+        if (language == "en") toneInstruction else persianToneInstruction
 
     companion object {
         fun fromKey(key: String?): AssistantPersonality =

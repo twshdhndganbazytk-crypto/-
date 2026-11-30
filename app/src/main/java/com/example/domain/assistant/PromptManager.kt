@@ -2,9 +2,119 @@ package com.example.domain.assistant
 
 /**
  * Dedicated PromptManager responsible for assembling structured, role-anchored,
- * memory-aware prompts for the AI engine.
+ * memory-aware prompts for Firebase AI Logic (`systemInstruction` + `user`/`model` turns + context).
  */
 class PromptManager {
+
+    fun buildPromptRequest(
+        prompt: AssistantPromptInput,
+        displayName: String?
+    ): AiPromptRequest {
+        val context = prompt.context
+        val effectiveUserName = context.conversationFacts["user_name"] ?: displayName
+        val isEnglish = prompt.detectedLanguage == "en"
+
+        val factsLines = buildList {
+            effectiveUserName?.let {
+                add(if (isEnglish) "- User name in this chat: $it" else "- نام کاربر در این گفتگو: $it")
+            }
+            context.conversationFacts.entries
+                .filter { it.key != "user_name" }
+                .forEach { (k, v) ->
+                    val label = when (k) {
+                        "user_role" -> if (isEnglish) "User role/profession" else "حرفه/نقش کاربر"
+                        else -> k
+                    }
+                    add("- $label: $v")
+                }
+            context.conversationNotes.forEach { note ->
+                add(if (isEnglish) "- Mentioned preference/note: $note" else "- نکته و ترجیح گفته‌شده در گفتگو: $note")
+            }
+        }
+
+        val recentIds = context.recentConversation.map { it.id }.toSet()
+        val combinedHistory = (
+            context.relevantPastMessages.filter { it.id !in recentIds } +
+                context.recentConversation
+            )
+            .filter { !it.isError && it.text.isNotBlank() }
+            .distinctBy { it.id }
+            .sortedWith(compareBy<com.example.data.local.entity.AssistantMessageEntity> { it.timestamp }.thenBy { it.id })
+
+        val turns = combinedHistory.map { msg ->
+            PromptTurn(isFromUser = msg.isFromUser, text = msg.text.trim())
+        }
+
+        val contextParts = mutableListOf<String>()
+        if (isEnglish) {
+            contextParts.add("Response language: Clear, natural English matching the user's message.")
+            contextParts.add("Active personality (${prompt.personality.englishLabel}): ${prompt.personality.toneInstructionFor("en")}")
+        } else {
+            contextParts.add("زبان پاسخ: فارسی طبیعی، روان، معیار و دقیق.")
+            contextParts.add("شخصیت فعال (${prompt.personality.persianLabel}): ${prompt.personality.toneInstructionFor("fa")}")
+        }
+
+        if (factsLines.isNotEmpty()) {
+            contextParts.add(
+                (if (isEnglish) "Conversation facts & preferences:\n" else "اطلاعات و نکات اختصاصی همین گفتگو:\n") +
+                    factsLines.joinToString("\n")
+            )
+        }
+
+        if (context.activeTopic.isNotBlank()) {
+            contextParts.add(
+                if (isEnglish) "Active topic: ${context.activeTopic}"
+                else "موضوع فعال گفتگو: ${context.activeTopic}"
+            )
+        }
+
+        if (context.conversationSummary.isNotBlank()) {
+            contextParts.add(
+                if (isEnglish) "Summary of earlier turns:\n${context.conversationSummary}"
+                else "خلاصه پیام‌های پیشین این گفتگو:\n${context.conversationSummary}"
+            )
+        }
+
+        if (prompt.toolResult != null) {
+            val res = prompt.toolResult
+            contextParts.add(
+                if (isEnglish) {
+                    """
+                    Verified planner engine result:
+                    - Executed in database: ${res.executed}
+                    - Engine report: ${res.summaryText}
+                    """.trimIndent()
+                } else {
+                    """
+                    نتیجه واقعی موتورهای برنامه‌ریزی روی پایگاه‌داده:
+                    - وضعیت اجرا: ${if (res.executed) "انجام و در پایگاه‌داده تأیید شد" else "در پایگاه‌داده تغییری ثبت نشد (پیشنهادی یا نیازمند تأیید کاربر)"}
+                    - گزارش دقیق موتور: ${res.summaryText}
+                    """.trimIndent()
+                }
+            )
+        }
+
+        contextParts.add(
+            if (isEnglish) {
+                "Today (${context.todayJalali}) — Live planner snapshot:\n${context.appSnapshotSummary}"
+            } else {
+                "وضعیت زنده برنامه و حافظه بلندمدت کاربر:\n${context.appSnapshotSummary}"
+            }
+        )
+
+        if (prompt.instructions.isNotBlank()) {
+            contextParts.add(prompt.instructions.trim())
+        }
+
+        return AiPromptRequest(
+            systemInstruction = FirebaseAiProvider.CANONICAL_PERSIAN_SYSTEM_INSTRUCTION,
+            turns = turns,
+            contextBlock = contextParts.joinToString("\n\n"),
+            currentUserMessage = prompt.question,
+            detectedLanguage = prompt.detectedLanguage,
+            legacyFlatPrompt = buildConversationPrompt(prompt, displayName)
+        )
+    }
 
     fun buildConversationPrompt(
         prompt: AssistantPromptInput,
@@ -13,26 +123,31 @@ class PromptManager {
         val context = prompt.context
         val effectiveUserName = context.conversationFacts["user_name"] ?: displayName
 
-        val factsBlock = if (context.conversationFacts.isEmpty()) {
-            "نکته فردی ثبت‌شده در این گفتگو وجود ندارد."
-        } else {
-            context.conversationFacts.entries.joinToString("\n") { (k, v) ->
+        val factsBlock = buildList {
+            context.conversationFacts.entries.forEach { (k, v) ->
                 val label = when (k) {
                     "user_name" -> "نام کاربر در این گفتگو"
                     "user_role" -> "حرفه/نقش کاربر"
                     else -> k
                 }
-                "- $label: $v"
+                add("- $label: $v")
             }
+            context.conversationNotes.forEach { note ->
+                add("- نکته و ترجیح کاربر: $note")
+            }
+        }.let { lines ->
+            if (lines.isEmpty()) "نکته فردی ثبت‌شده در این گفتگو وجود ندارد." else lines.joinToString("\n")
         }
 
         val summaryBlock = context.conversationSummary.takeIf { it.isNotBlank() }
             ?: "هنوز خلاصه بلندمدت برای این گفتگو تولید نشده است."
 
-        val relevantOlderBlock = if (context.relevantPastMessages.isEmpty()) {
+        val recentIds = context.recentConversation.map { it.id }.toSet()
+        val relevantOlder = context.relevantPastMessages.filter { it.id !in recentIds }
+        val relevantOlderBlock = if (relevantOlder.isEmpty()) {
             "پیام قدیمی مرتبطی انتخاب نشده است."
         } else {
-            context.relevantPastMessages.joinToString("\n") { msg ->
+            relevantOlder.joinToString("\n") { msg ->
                 val role = if (msg.isFromUser) "کاربر" else "دستیار"
                 "$role: ${msg.text}"
             }
@@ -50,34 +165,27 @@ class PromptManager {
         val toolBlock = prompt.toolResult?.let {
             """
             نتیجه واقعی موتورهای اجرایی روی پایگاه‌داده:
-            - وضعیت اجرا: ${if (it.executed) "انجام و در پایگاه‌داده تأیید شد" else "انجام نشد / نیازمند اطلاعات یا تأیید کاربر"}
+            - وضعیت اجرا: ${if (it.executed) "انجام و در پایگاه‌داده تأیید شد" else "انجام نشد / پیشنهادی یا نیازمند اطلاعات/تأیید کاربر"}
             - گزارش دقیق موتور: ${it.summaryText}
             """.trimIndent()
         } ?: "هیچ عملیات پایگاه‌داده‌ای در این نوبت اجرا نشده است."
 
+        val toneText = prompt.personality.toneInstructionFor(prompt.detectedLanguage)
         val langInstruction = if (prompt.detectedLanguage == "en") {
             "Respond naturally in clear, helpful English matching the user's language."
         } else {
-            "به فارسی کاملاً طبیعی، دقیق، غیرتکراری و کاربردی پاسخ بده."
+            "به فارسی کاملاً طبیعی، روان، معیار، غیرتکراری و کاربردی پاسخ بده (بدون ترکیب بی‌دلیل انگلیسی)."
         }
 
         return """
-            تو دستیار هوشمند حرفه‌ای اپلیکیشن برنامه‌ریزی «همراه تک1» هستی.
+            ${FirebaseAiProvider.CANONICAL_PERSIAN_SYSTEM_INSTRUCTION}
+
             شناسه گفتگوی ایزوله: ${context.sessionId}
-            شخصیت فعال انتخاب‌شده توسط کاربر: **${prompt.personality.persianLabel} (${prompt.personality.englishLabel})**
-            دستورالعمل لحن شخصیت: ${prompt.personality.toneInstruction}
-
-            قوانین اصلی تو:
-            1. $langInstruction
-            2. صداقت و دقت مطلق: اگر عملیات در پایگاه‌داده اجرا نشده (executed=false)، هرگز نگو ثبت یا حذف شد. هیچ عدد، آمار، یا وضعیت تکمیل جعلی نساز و صرفاً داده‌های واقعی snapshot و گزارش ابزار را بازتاب بده. تغییر لحن شخصیت هرگز نباید دقت اعداد، تاریخ‌ها و حقایق را تغییر دهد.
-            3. پیوستگی حافظه گفتگو: به حقایق استخراج‌شده، خلاصه زمینه همین گفتگو و پیام‌های قبلی توجه کن تا کاربر مجبور به تکرار اطلاعات (مثل نام یا هدف خود در این گفتگو) نشود.
-            4. اگر کاربر صرفاً سلام کرد، کوتاه و گرم مطابق لحن شخصیت و با نام (${effectiveUserName ?: "دوست عزیز"}) احوالپرسی کن.
-            5. اگر نتیجه ابزار واقعی موجود است، پاسخ را کاملاً منطبق با داده واقعی ابزار و با لحن شخصیت فعال بنویس.
-            6. به تمام سؤالات عمومی، علمی، برنامه‌نویسی و مشاوره‌ای نیز دقیق پاسخ بده و از پاسخ‌های کلیشه‌ای یا تکراری بپرهیز.
-            7. فقط در صورت نیاز واقعی، یک سؤال تکمیلی کوتاه و شفاف بپرس.
-
-            دستورالعمل تکمیلی:
-            ${prompt.instructions}
+            شخصیت فعال: ${prompt.personality.persianLabel}
+            دستورالعمل لحن شخصیت: $toneText
+            جهت‌دهی زبانی: $langInstruction
+            نام کاربر: ${effectiveUserName ?: "دوست عزیز"}
+            ${prompt.instructions.takeIf { it.isNotBlank() }?.let { "نکته تکمیلی: $it" } ?: ""}
 
             حافظه اختصاصی همین گفتگو (ایزوله برای گفتگو #${context.sessionId}):
             $factsBlock

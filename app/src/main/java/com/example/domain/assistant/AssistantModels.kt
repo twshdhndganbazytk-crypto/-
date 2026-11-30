@@ -34,7 +34,8 @@ data class MemoryContext(
     val conversationSummary: String = "",
     val conversationFacts: Map<String, String> = emptyMap(),
     val activeTopic: String = "",
-    val relevantPastMessages: List<AssistantMessageEntity> = emptyList()
+    val relevantPastMessages: List<AssistantMessageEntity> = emptyList(),
+    val conversationNotes: List<String> = emptyList()
 )
 
 data class ToolExecutionResult(

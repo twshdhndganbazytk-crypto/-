@@ -58,7 +58,8 @@ data class AssistantUiState(
     val todayMorningReview: DailyReviewEntity? = null,
     val todayEveningReview: DailyReviewEntity? = null,
     val latestWeeklyReview: WeeklyReviewEntity? = null,
-    val memorySearchResults: List<MemorySearchHit> = emptyList()
+    val memorySearchResults: List<MemorySearchHit> = emptyList(),
+    val streamingReplyText: String = ""
 )
 
 sealed interface ActionFeedback {

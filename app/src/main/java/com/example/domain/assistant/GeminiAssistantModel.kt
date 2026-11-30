@@ -7,6 +7,7 @@ import com.example.utilities.PersianTextUtils
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -83,6 +84,7 @@ class GeminiAssistantModel(
         }
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
+            systemInstruction = content { text(FirebaseAiProvider.CANONICAL_PERSIAN_SYSTEM_INSTRUCTION) },
             generationConfig = config
         )
     }
@@ -94,6 +96,7 @@ class GeminiAssistantModel(
         }
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
+            systemInstruction = content { text(FirebaseAiProvider.CANONICAL_PERSIAN_SYSTEM_INSTRUCTION) },
             generationConfig = config
         )
     }
@@ -189,61 +192,37 @@ class GeminiAssistantModel(
 
     override suspend fun generate(prompt: AssistantPromptInput): String {
         val displayName = resolveDisplayName(prompt.context.userName)
-        val historyBlock = if (prompt.context.recentConversation.isEmpty()) {
-            "گفتگوی قبلی وجود ندارد."
-        } else {
-            prompt.context.recentConversation.joinToString("\n") { msg ->
-                val role = if (msg.isFromUser) "کاربر" else "دستیار"
-                "$role: ${msg.text}"
-            }
-        }
+        val turns = prompt.context.recentConversation
+            .filter { !it.isError && it.text.isNotBlank() }
+            .map { PromptTurn(it.isFromUser, it.text) }
+        val history = FirebaseAiProvider.buildStructuredHistory(turns)
 
         val toolBlock = prompt.toolResult?.let {
             """
             نتیجه اجرای ابزار در پایگاه‌داده برنامه:
-            - وضعیت اجرا: ${if (it.executed) "موفق" else "نیازمند اطلاعات بیشتر"}
+            - وضعیت اجرا: ${if (it.executed) "موفق" else "پیشنهادی / نیازمند اطلاعات بیشتر"}
             - گزارش ابزار: ${it.summaryText}
             """.trimIndent()
         } ?: "هیچ ابزاری در این نوبت اجرا نشده است."
 
         val userDisplayHint = displayName?.let { "نام کاربر: $it" } ?: "نام کاربر: مشخص نیست"
 
-        val fullPrompt = """
-            تو دستیار هوشمند فارسی اپلیکیشن «همراه تک1» و هم‌زمان یک دستیار هوش مصنوعی همه‌فن‌حریف شبیه ChatGPT هستی.
-            با لحن صمیمی، مودب، دقیق، کوتاه و کاملاً طبیعی به فارسی صحبت کن.
-
-            قوانین سبک و پاسخ‌گویی (بسیار مهم):
-            1. اگر کاربر سلام یا احوالپرسی کرد، دقیقاً شبیه این الگو گرم و کوتاه پاسخ بده:
-               «سلام${displayName?.let { " $it" } ?: ""}! 🌱
-               در خدمتم. می‌خواهی برای امروز برنامه‌ریزی کنیم، کاری ثبت کنیم، یا وضعیت هدف‌ها و عادت‌هایت را بررسی کنیم؟»
-            2. اگر کاربر پرسید «میتونی برام هدف ثبت کنی» یا هدف/کار/عادت خواست بدون آنکه عنوان را گفته باشد، بگو بله و خیلی کوتاه با شماره‌گذاری و **بولده کردن کلیدواژه** (با **...**) فقط اطلاعات لازم را بپرس؛ مثلاً برای هدف:
-               «بله، حتماً. برای ثبت هدف فقط این دو مورد را بگو:
-
-               ۱. **عنوان هدف** چیست؟
-               ۲. **تاریخ پایان** هدف چه روزی است؟ (مثلاً ۲۰ آذر ۱۴۰۵ یا «سه‌شنبه آینده»)»
-            3. اگر ابزار برنامه اجرا شده (مثل ثبت هدف/کار/عادت یا گزارش و برنامه)، نتیجه واقعی ابزار را تمیز و خوانا تایید کن. اگر اجرا نشده یا اطلاعات ناقص بوده، دروغ نگو که ثبت شد.
-            4. برای هر سوال عمومی، علمی، برنامه‌نویسی، ریاضی، ترجمه، نویسندگی، مشاوره یا پرسش آزاد، مثل ChatGPT یک پاسخ دقیق، جامع، شفاف و کاربردی بده و هیچ‌گاه نگو «من فقط آفلاین هستم» یا «دسترسی ندارم».
-            5. هیچ‌وقت متن‌های قالبی یا عنوان‌های انگلیسی مثل "TAK1 GPT:" اول جمله‌ات اضافه نکن.
-
-            دستورالعمل:
-            ${prompt.instructions}
-
+        val currentTurnPrompt = """
+            [زمینه و اطلاعات جاری]
+            دستورالعمل: ${prompt.instructions}
             $userDisplayHint
-            اطلاعات زنده برنامه کاربر:
+            وضعیت زنده برنامه کاربر:
             ${prompt.context.appSnapshotSummary}
-
-            تاریخچه مکالمه اخیر:
-            $historyBlock
 
             $toolBlock
 
-            پیام فعلی کاربر:
+            [پیام فعلی کاربر]
             ${prompt.question}
         """.trimIndent()
 
         try {
             val response = withTimeout(45_000L) {
-                responseModel.generateContent(fullPrompt)
+                responseModel.startChat(history = history).sendMessage(currentTurnPrompt)
             }
             val text = response.text
             if (!text.isNullOrBlank()) {
@@ -258,7 +237,7 @@ class GeminiAssistantModel(
         // Secondary Gemini fallback with flash-lite
         try {
             val liteResponse = withTimeout(30_000L) {
-                liteResponseModel.generateContent(fullPrompt)
+                liteResponseModel.startChat(history = history).sendMessage(currentTurnPrompt)
             }
             val text = liteResponse.text
             if (!text.isNullOrBlank()) {

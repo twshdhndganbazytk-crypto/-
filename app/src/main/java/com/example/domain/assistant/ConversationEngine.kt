@@ -29,7 +29,8 @@ class ConversationEngine(
         sessionId: Long = 1L,
         personality: AssistantPersonality = personalityProvider?.invoke() ?: AssistantPersonality.MOTIVATIONAL,
         idempotencyKey: String? = null,
-        skipUserMessagePersist: Boolean = false
+        skipUserMessagePersist: Boolean = false,
+        onStreamingChunk: (suspend (String) -> Unit)? = null
     ): AssistantMessageEntity {
         val cleanInput = userMessage.trim()
         if (!skipUserMessagePersist) {
@@ -59,7 +60,7 @@ class ConversationEngine(
         }
 
         val recent = memoryManager.getRecentMessages(sessionId, 4)
-        val lastAiText = recent.lastOrNull { !it.isFromUser }?.text
+        val lastAiText = recent.lastOrNull { !it.isFromUser && !it.isError }?.text
         val isOnline = availabilityProvider?.refresh() ?: true
 
         // 1. Intent Detection
@@ -80,17 +81,30 @@ class ConversationEngine(
         val executionResult = executeIntentOnEngines(intent, cleanInput, context, effectiveIdempotencyKey)
 
         // 4. Construct Prompt
+        val extraInstruction = if (intent.detectedLanguage == "en") {
+            "Answer accurately, clearly, and naturally in the user's language."
+        } else {
+            "پاسخ دقیق، روان، غیرتکراری و کاملاً به زبان فارسی معیار بده. اطلاعات نامطمئن را قطعی اعلام نکن."
+        }
         val prompt = AssistantPromptInput(
             question = cleanInput,
             context = context,
             toolResult = executionResult,
-            instructions = "پاسخ دقیق، مرتبط، شفاف و به زبان کاربر بده. اطلاعات نامطمئن را قطعی اعلام نکن.",
+            instructions = extraInstruction,
             detectedLanguage = intent.detectedLanguage,
             personality = personality
         )
 
-        // 5. Generate & Validate Response
-        val outcome = responseGenerator.generate(prompt, isServiceAvailable = isOnline)
+        // 5. Generate & Validate Response (streaming when callback is supplied)
+        val outcome = if (onStreamingChunk != null) {
+            responseGenerator.generateStreaming(
+                prompt = prompt,
+                isServiceAvailable = isOnline,
+                onChunk = onStreamingChunk
+            )
+        } else {
+            responseGenerator.generate(prompt, isServiceAvailable = isOnline)
+        }
 
         val pendingType = executionResult?.pendingConfirmationType
         val pendingPayload = executionResult?.pendingConfirmationPayload

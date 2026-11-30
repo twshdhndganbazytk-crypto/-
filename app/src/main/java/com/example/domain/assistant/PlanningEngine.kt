@@ -130,10 +130,22 @@ class PlanningEngine(
         }
 
         if (proposedSlots.isEmpty() && habits.isEmpty() && routines.isEmpty() && overdue.isEmpty()) {
+            val dayLabel = JalaliCalendar.formatEpochDayWithWeekday(targetDay)
+            val suggestedSchedule = """
+                برای $dayLabel هنوز کار یا عادتی در تقویم شما ثبت نشده است (هیچ تغییری در پایگاه‌داده ثبت نشده است).
+                اما اگر بخواهی یک برنامه روزانه متعادل و واقع‌بینانه داشته باشی، می‌توانی با این چیدمان شروع کنی:
+
+                • **صبح (۰۹:۰۰ تا ۱۱:۰۰):** مهم‌ترین کار نیازمند تمرکز عمیق (۱ تا ۲ بلوک ۴۵ دقیقه‌ای با استراحت کوتاه)
+                • **ظهر (۱۳:۰۰ تا ۱۴:۳۰):** ناهار، استراحت ذهن و پیگیری کارهای سبک یا ارتباطات
+                • **بعدازظهر (۱۶:۰۰ تا ۱۸:۰۰):** پیشبرد دومین اولویت روز یا مطالعه و یادگیری
+                • **شب (۲۱:۰۰ تا ۲۱:۳۰):** مرور کوتاه پیشرفت روز و آماده‌سازی ۳ کار اصلی فردا
+
+                اگر کار مشخصی داری، عنوان و ساعتش را بگو تا مستقیم در تقویمت ثبت کنم.
+            """.trimIndent()
             return ToolExecutionResult(
-                executed = true,
-                actionTag = "SCHEDULE",
-                summaryText = "برای این روز هنوز کاری ثبت نشده است. بگو چه کارهایی داری و حدوداً چند ساعت وقت آزاد داری تا یک برنامه ساختاریافته و واقعی برایت بسازم."
+                executed = false,
+                actionTag = null,
+                summaryText = suggestedSchedule
             )
         }
 
